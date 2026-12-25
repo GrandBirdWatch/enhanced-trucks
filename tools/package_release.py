@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 COMMON = {
     "README.md", "README.zh-CN.md", "THIRD_PARTY.md", "LICENSE", "VERSION", "CHANGELOG.md",
     "installer/Install.ps1", "installer/Warning.ps1", "docs/brand/enhanced-trucks.svg",
+    "docs/images/car-on-ramp.jpg",
     "docs/DEVELOPMENT.md", "docs/GAMEPLAY.zh-CN.md", "tools/d7700_basket.py",
 }
 SOURCE = COMMON | {
@@ -92,7 +93,7 @@ def snapshot(draft):
             if path.resolve() != path:
                 raise ValueError(f"Refusing linked file: {name}")
             data = path.read_bytes()
-            files[name] = data if name.endswith(".png") else data.replace(b"\r\n", b"\n")
+            files[name] = data if name.endswith((".png", ".jpg")) else data.replace(b"\r\n", b"\n")
     else:
         if git("status", "--porcelain", "--untracked-files=normal"):
             raise ValueError("Use -Draft for a working tree or commit the intended files first.")
