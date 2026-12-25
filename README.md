@@ -10,7 +10,7 @@ Enhanced Trucks adds two ways to put commercial vehicles to work in GTA VI Story
 
 ## Flatbed hauling
 
-![A dark green SUV secured to a tilted carrier bed by the front winch](docs/images/car-on-ramp.jpg)
+<a href="docs/images/car-on-ramp.jpg"><img src="docs/images/car-on-ramp.jpg" width="680" alt="A dark green SUV secured to a tilted carrier bed by the front winch"></a>
 
 Drive a compatible carrier, such as a ’97 Benson or MB2-10 with a carrier bed, and haul cars or even tracked vehicles. Use the factory sliding bed or deploy an external steel ramp. Wheeled vehicles use the game's hook and straps. Supported tracked vehicles lock onto the bed once aligned and stopped. Both the sliding bed and the steel ramp play a reversing beep from the game while moving. Their prompts name the equipment and follow the game language and input bindings.
 
