@@ -1,0 +1,25 @@
+name: Bug report
+description: Report a reproducible Enhanced Trucks problem
+body:
+  - type: input
+    attributes:
+      label: Enhanced Trucks, game and VISE versions
+      description: Include the versions from vise.log.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Vehicle and steps to reproduce
+      description: Include the truck model, equipment, control used and what happened.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Relevant log excerpt
+      description: Include the relevant lines from vise.log after removing personal information.
+      render: text

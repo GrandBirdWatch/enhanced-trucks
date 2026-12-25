@@ -1,0 +1,19 @@
+Enhanced Trucks 0.9.63 · Windows x64 · GTA VI 1.0.2.1 Story Mode · VODKA · VISE 0.8.0+
+
+Extract the entire ZIP outside the game and VODKA directories.
+Run Install Enhanced Trucks.cmd. Select the folder containing vodka.exe.
+If asked, enter the game folder with audio.rpf. The game is read-only.
+Setup reuses the verified beep or prepares it with vicerpf and FFmpeg.
+First use may download these tools. The ASI alone lacks the audio file.
+Confirm backup on upgrade. Keep only one plugin path, including legacy MuleRamp.asi.
+Unload the truck, stow ramps and exit the basket before reloading all eligible plugins.
+F4 > Extensions & Custom Menus > Reload Eligible Plugins
+Check vise.log for Enhanced Trucks 0.9.63 ready and local reversing beep available.
+
+安装时将完整压缩包解压到游戏和 VODKA 目录之外。
+双击 Install Enhanced Trucks.cmd，输入含 vodka.exe 的外置加载器目录。
+若提示，请输入含 audio.rpf 的游戏目录。安装器只读取原版文件。
+安装器会复用校验通过的倒车声，或按需下载工具，从本机游戏生成音频。
+升级时确认备份并沿用原插件名。只复制 ASI 会漏掉警示音。
+卸车、收板、离开吊篮后，按 F4，进入扩展与自定义菜单，重载可用插件。
+这会重载全部符合条件的插件。请在 vise.log 核对新版本和音频日志。

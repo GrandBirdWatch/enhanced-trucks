@@ -1,0 +1,2 @@
+# Windows x64 bootstrap only. No pip packages are needed at runtime.
+ziglang==0.14.1 --hash=sha256:e4f7e089a44d5ce34181853a90cdb8456e63c6640f5d44b844a117055326c375
