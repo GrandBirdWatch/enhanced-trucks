@@ -34,10 +34,15 @@ An [optional wider basket](docs/GAMEPLAY.zh-CN.md#d7700-标准吊篮加宽可选
 
 **Compatibility** · GTA VI 1.0.2.1 Story Mode · Windows x64 · [VODKA](https://github.com/skuza-oss/vodka) · [VISE Windows Runner 0.8.0+](https://github.com/letilav0/VISE/releases)
 
-1. Extract **[EnhancedTrucks-0.9.63-Windows-x64.zip](https://github.com/GrandBirdWatch/enhanced-trucks/releases/download/v0.9.63/EnhancedTrucks-0.9.63-Windows-x64.zip)** outside the game and runner folders. Run **Install Enhanced Trucks.cmd** and enter the external folder containing `vodka.exe`.
-2. Setup reuses a verified reversing beep when available. On first install it detects the game folder or asks for the folder containing `audio.rpf`. It downloads and verifies vicerpf and FFmpeg if needed, reads the local game archive and creates `ramp-warning.wav` under the runner. Copying just the ASI skips the sound.
-3. Confirm the backup when updating. Setup keeps the original plugin path, including `MuleRamp.asi`. Unload vehicles, stow the ramps and leave the basket. When other plugins are idle, use **F4 → Extensions & Custom Menus → Reload Eligible Plugins**. This reloads all eligible plugins.
-4. Check the latest entries in `vise.log` for `Enhanced Trucks 0.9.63 ready` and `local reversing beep available`. Stand near the truck and check that the beep stops as soon as the bed finishes moving.
+**Public v0.9.63** · The [Windows ZIP](https://github.com/GrandBirdWatch/enhanced-trucks/releases/download/v0.9.63/EnhancedTrucks-0.9.63-Windows-x64.zip) and source ZIP for this release support VODKA only. For a first install, extract **EnhancedTrucks-0.9.63-Windows-x64.zip** outside the game and runner folders. Run **Install Enhanced Trucks.cmd** and select the folder containing `vodka.exe`.
+
+**Current source build** · This checkout also targets native LMB 0.9.1 with VISE 1.1.0. Follow the [build instructions](docs/DEVELOPMENT.md) and run `.\installer\Install.ps1` from the repository root. For LMB, select the folder containing `larp.exe`, one level above `bin`.
+
+For updates with the current installer, unload vehicles, stow the ramps and leave the basket first. The installer checks for an active VISE plugin watcher before replacing an existing ASI. If the check fails, it keeps the existing file. The public v0.9.63 installer lacks this check.
+
+Setup reuses a verified reversing beep or creates `ramp-warning.wav` from your local game archive. If asked, select the folder containing `audio.rpf`. Setup downloads and verifies vicerpf and FFmpeg if needed. Copying just the ASI skips the sound.
+
+Check the current session in `vise.log` for `Enhanced Trucks 0.9.63 ready` and `local reversing beep available`. Stand near the truck and check that the beep stops as soon as the bed finishes moving.
 
 ## Source and license
 

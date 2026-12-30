@@ -9,11 +9,11 @@ Enhanced Trucks 为 GTA VI 故事模式中的卡车和商用车增加可操作�
 - **载车货板与坡道**。操作原厂滑板和外接钢板，装载并固定轮式车辆或履带车，使用游戏原生操作解钩卸车。
 - **D7700 吊臂与吊篮**。在驾驶室或吊篮内操控吊臂，可选加宽吊篮。
 
-适配 GTA VI 1.0.2.1 单机故事模式、Windows x64、外置 VODKA 和 VISE 0.8.0 或更高版本。
+适配 GTA VI 1.0.2.1 单机故事模式、Windows x64、外置 VODKA 与 VISE 0.8.0+。本地双端候选另适配原生 LMB 0.9.1 与 VISE 1.1.0。
 
 ## 功能开关
 
-按 **F4 → Extensions & Custom Menus → Enhanced Trucks**，使用总开关启停模组。关闭前先卸货、收板并离开吊篮。设置保存在 VODKA 根目录的 MuleRamp.ini。
+按 **F4 → Extensions & Custom Menus → Enhanced Trucks**，使用总开关启停模组。关闭前先卸货、收板并离开吊篮。设置保存在当前外置加载器根目录的 MuleRamp.ini。
 
 ## D7700 驾驶座和吊篮操作
 
@@ -33,7 +33,7 @@ Enhanced Trucks 为 GTA VI 故事模式中的卡车和商用车增加可操作�
 
 吊篮交互 使用游戏的原生长按提示和驾驶员吊臂输入函数。进入后由游戏 HUD 显示升降、上臂、手刹及退出四个操作提示。按住手刹时，手刹提示切换为旋转。人物留在吊篮内，驾驶座保持空闲。每帧先读取驾驶或步行的双向摇杆轴，再屏蔽人物动作。驾驶和步行轴都被屏蔽时，从游戏中与左摇杆绑定的其他双向轴取值。仅剩单向动作时，分别按上、下、左、右恢复方向。默认手柄绑定下，游戏未提供输入时可从 SDL3 或 XInput 补读摇杆和组合键。吊臂的死区、速度、联动和调平由游戏处理。
 
-模型和插件分别加载。仅更新插件时，F4 → 扩展与自定义菜单 → Reload Eligible Plugins 会重载全部符合条件的插件。日志中 `Enhanced Trucks 0.9.63 ready` 表示已加载，`D7700 basket: driver controls engaged` 表示已接管。运行时记录 HUD 提示启用状态、摇杆上下两个方向的峰值、关节速度及当前角度和目标角度。离线测试覆盖按键切换、吊篮坐标、输入方向和 HUD 提示切换，原生提示显示、吊臂运动和站立稳定性待实机验证。
+模型和插件分别加载。仅更新插件时，由已启用的 VISE 单插件监视器接管。日志中 `Enhanced Trucks 0.9.63 ready` 表示已加载，`D7700 basket: driver controls engaged` 表示已接管。运行时记录 HUD 提示启用状态、摇杆上下两个方向的峰值、关节速度及当前角度和目标角度。离线测试覆盖按键切换、吊篮坐标、输入方向和 HUD 提示切换，原生提示显示、吊臂运动和站立稳定性待实机验证。
 
 ## D7700 标准吊篮加宽（可选）
 
@@ -49,7 +49,7 @@ vicerpf mod check $game "$work\staged"
 vicerpf mod pack --loose $game "$work\staged" -o "$work\packed"
 ```
 
-确认三个文件均通过检查后，将 `$work\packed\stream` 中的三个 ZFT 放入 VODKA 的 `mods\stream\MuleRamp\D7700Basket`。按 F4 进入扩展与自定义菜单，选择 **VISE VFS → Rescan mods/ & mods/stream/**。在 `vise.log` 中核对三个文件各自的 `replaced_late` 或 `intercepted_at_mount` 记录。若显示 `skipped_loaded`，当前吊篮仍沿用旧模型。离开车辆，等模型自然卸载后再重扫并检查日志。恢复原尺寸时仅将自己生成的三个覆盖文件移出外置目录，再按相同步骤重扫并核对。
+确认三个文件均通过检查后，将 `$work\packed\stream` 中的三个新增 ZFT 放入当前外置 VISE 的 `mods\stream\MuleRamp\D7700Basket`。按 F4 进入扩展与自定义菜单，选择 **VISE VFS → Rescan mods/ & mods/stream/**。在 `vise.log` 中核对三个文件各自的 `replaced_late` 或 `intercepted_at_mount` 记录。若显示 `skipped_loaded`，当前吊篮仍沿用旧模型。离开车辆，等模型自然卸载后再重扫并检查日志。恢复原尺寸时仅将自己生成的三个覆盖文件移出外置目录，再按相同步骤重扫并核对。
 
 ## 兼容车型和货板
 

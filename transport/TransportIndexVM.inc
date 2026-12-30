@@ -15,7 +15,7 @@ struct Live {
         return memWrite(reinterpret_cast<void *>(address), bytes, size);
     }
     bool supported() const {
-        if (!base || game::image.coff_timestamp != 1794606036u || game::image.image_size != 184995840u)
+        if (!base || !game::supportedImage(game::image.coff_timestamp, game::image.image_size))
             return false;
         const auto matches = [&](Ptr rva, const char *sig) {
             unsigned char bytes[8];

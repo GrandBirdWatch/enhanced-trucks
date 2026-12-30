@@ -4,8 +4,8 @@
 
 // 1.0.2.1 task layout and lifetime follow VISE 0.8.0 (scarlett_runtime.cpp
 // and object_spawn.cpp) and the original spawn.cpp. See THIRD_PARTY.md.
-// Vodka rebases game TLS. VISE::_CREATE_OBJECT reads the unadjusted PE index
-// and refuses the request. Use the mapped slot and VISE's game native instead.
+// VODKA shifts the title's TLS array. Native LMB uses the Windows TLS index
+// directly. Validate the accessor before any object task can be submitted.
 namespace steelSpawn {
 using Ptr = uintptr_t;
 using HolderFn = void (*)(void *, void *);
@@ -35,27 +35,38 @@ struct Runtime {
 inline Runtime runtime{};
 inline bool init() {
     auto base = game::image.base_address;
-    if (!base || getGameVersion() != 1794606036u || game::image.image_size != 184995840u)
+    if (!base || !game::supportedImage(getGameVersion(), game::image.image_size))
         return false;
-    uint8_t pin[27]{}, release[19]{}, stub[17]{};
+    uint8_t pin[27]{}, release[19]{};
     uint32_t index{};
     if (!read(base + pinRva, pin) || !read(base + releaseRva, release) ||
         !read(base + 0x6e08b2c, index) ||
-        memcmp(pin, "\x41\x57\x41\x56\x41\x54\x56\x57\x53\x48\x83\xec\x38\x48\x89\xd7\x8b\x05", 18) ||
-        memcmp(release, "\x41\x57\x41\x56\x41\x54\x56\x57\x53\x48\x83\xec\x28\x83\x39\x00\x48\x89\xce", 19) ||
-        pin[22] != 0xe8)
+        memcmp(pin, "\x41\x57\x41\x56\x41\x54\x56\x57\x53\x48\x83\xec\x38\x48\x89\xd7\x8b\x05\x06\xea\x5e\x03", 22) ||
+        memcmp(release, "\x41\x57\x41\x56\x41\x54\x56\x57\x53\x48\x83\xec\x28\x83\x39\x00\x48\x89\xce", 19))
         return false;
-    int32_t rel{};
-    memcpy(&rel, pin + 23, 4);
-    if (!read(base + pinRva + sizeof pin + rel, stub))
-        return false;
-    const int slot = mappedSlot(stub, index);
+    int slot = -1;
+    const bool shifted = pin[22] == 0xe8;
+    if (shifted) {
+        int32_t rel{};
+        uint8_t stub[17]{};
+        memcpy(&rel, pin + 23, 4);
+        if (read(base + pinRva + sizeof pin + rel, stub))
+            slot = mappedSlot(stub, index);
+    } else {
+        // LMB 0.9.1 keeps the GS read and the indexed load together.
+        // A failed VODKA accessor check never falls back to the raw index.
+        uint8_t direct[16]{};
+        if (index < 128 && read(base + pinRva + 22, direct) &&
+            !memcmp(direct, "\x65\x48\x8b\x14\x25\x58\0\0\0\x48\x89\xce\x48\x8b\x04\xc2", sizeof direct))
+            slot = int(index);
+    }
     if (slot < 0)
         return false;
     runtime = {base, game::image.image_size, slot, reinterpret_cast<HolderFn>(base + pinRva),
                reinterpret_cast<HolderFn>(base + releaseRva)};
     char msg[96];
-    snprintf(msg, sizeof msg, "MuleRamp steel: Vodka TLS slot %d (PE index %u).", slot, index);
+    snprintf(msg, sizeof msg, "MuleRamp steel: %s TLS slot %d (PE index %u).",
+             shifted ? "Vodka" : "LMB native", slot, index);
     logLine(msg);
     return true;
 }

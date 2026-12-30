@@ -31,7 +31,17 @@ function Get-TruckTool($Name, $Hash, $Url, $ZipHash, $Work) {
 }
 
 function New-TruckWarning([string]$Game, [string]$Work) {
-    if (!$Game) {
+    if (!$Game -and $native) {
+        $pointer = Join-Path $root 'larp-game-dir.txt'
+        if (Test-Path -LiteralPath $pointer -PathType Leaf) {
+            $candidate = ([string](Get-Content -LiteralPath $pointer -Encoding UTF8 -First 1)).Trim().Trim('"')
+            if ($candidate -match '^[a-zA-Z]:[\\/]' -and
+                (Test-Path -LiteralPath (Join-Path $candidate 'audio.rpf') -PathType Leaf)) {
+                $Game = $candidate
+            }
+        }
+    }
+    if (!$Game -and !$native) {
         $process = Get-CimInstance Win32_Process -Filter "name='vodka.exe'" -ErrorAction SilentlyContinue |
             Where-Object { $_.ExecutablePath -eq (Join-Path $root 'vodka.exe') } | Select-Object -First 1
         if ($process.CommandLine -match '\brun\s+"?([^"]+?)[\\/]game_scarlett_master\.exe\b') {

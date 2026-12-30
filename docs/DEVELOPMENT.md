@@ -1,5 +1,7 @@
 # Build and package Enhanced Trucks
 
+Tequila is the primary target for future development. VODKA support is frozen at its current implementation. The installer in this revision recognizes VODKA and native LMB only. Tequila integration is pending.
+
 ## Build from source
 
 Use Windows x64, PowerShell 7.2+ and Python 3.11+ with pip. Run from the extracted source ZIP or repository root. Build-only mode needs no game or runner.
@@ -18,7 +20,7 @@ The first command caches the verified Zig 0.14.1 wheel and [VISE 0.8.0 source](h
 .\installer\Install.ps1 -Runner 'D:\VODKA' -Check
 ```
 
-Use `-Update` to back up and atomically replace an earlier ASI at its existing path. Keep the game running. Setup refuses duplicate plugin names or unknown sound files. Check mode verifies both files on disk. For runtime verification use F4 as described in the [README](../README.md#install).
+Use `-Update` to back up and atomically replace an earlier ASI at its existing path. Keep the game running. Setup refuses duplicate plugin names or unknown sound files. Check mode verifies both files on disk. Updates require a matching runner process, loaded VISE core and current `enable_plugin_watch=true` log record. Check `vise.log` for the reloaded truck plugin and warning audio. Native LMB 0.9.1 uses the directory containing `larp.exe`, `larp_runtime.dll` and VISE 1.1.0. Setup reads the game folder from `larp-game-dir.txt` unless `-Game` is supplied.
 
 The installer accepts the original verified MuleRamp beep. Otherwise it reads the local `distant_alleyways_reverse_beeps.awc` bank, trims 1.4 seconds from stream 019ccc3f and filters the recording for looping. The conversion requires the pinned Windows x64 binaries of vicerpf 0.4.0 and FFmpeg 7.1 Essentials. Setup checks PATH first and downloads missing tools into a temporary folder after the runner has been verified. Downloads and output are checked against SHA-256 values in `installer/Warning.ps1`.
 

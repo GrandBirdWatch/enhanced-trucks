@@ -427,7 +427,7 @@ struct Rig {
 static unsigned char *image() {
     size_t size{};
     auto p = static_cast<unsigned char *>(getGameImage(&size));
-    return p && size == 184995840 && getGameVersion() == 1794606036u &&
+    return p && game::supportedImage(getGameVersion(), size) &&
                    !memcmp(p + 0xd35050, "\x56\x48\x83\xec\x20\xe8\x76\x22\x70\xff", 10) &&
                    !memcmp(p + 0x518cf60, "\x89\xc8\x25\x00\x00\x3e\x00\x3d\x00\x00\x04\x00", 12) &&
                    !memcmp(p + 0x24fb8c0, "\x41\x57\x41\x56\x56\x57\x55\x53\x48\x81\xec\xa8", 12) &&

@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "BuckMe.h"
+#include "../common/Runtime.h"
 #include <scarlett_runtime.hpp>
 
 namespace transport::bank {
@@ -9,9 +10,12 @@ namespace transport::bank {
 Booking deposit(uintptr_t base, uint64_t size, uint32_t timestamp, int amount) noexcept {
     using namespace vise_menu::scarlett;
     static bool disabled{};
-    if (disabled || !base || size != 184995840u || timestamp != 1794606036u)
+    if (disabled || !base || !game::supportedImage(timestamp, size))
         return {State::Unavailable};
-    set_host_target_image(base, size, timestamp);
+    // The bundled 0.8.0 transaction adapter takes the original 1.0.2.1
+    // profile span. LMB appends runner sections outside it. The adapter
+    // still checks the individual transaction signatures before use.
+    set_host_target_image(base, 0x0B06D000u, timestamp);
     int64_t fits{};
     __try {
         switch (credit_bank_transaction(amount, fits)) {

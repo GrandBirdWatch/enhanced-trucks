@@ -60,8 +60,8 @@ void runnerMapping() {
     using namespace steelSpawn;
     // Reproduce Vodka's relocated GS:[58h] access. Only commit the four
     // data pages read by init. No code from the fixture is executed.
-    constexpr DWORD size = 184995840;
-    auto *image = static_cast<uint8_t *>(VirtualAlloc(nullptr, size, MEM_RESERVE, PAGE_NOACCESS));
+    constexpr DWORD size = 184995840, lmb = 190074880;
+    auto *image = static_cast<uint8_t *>(VirtualAlloc(nullptr, lmb, MEM_RESERVE, PAGE_NOACCESS));
     assert(image);
     auto page = [&](Ptr offset) {
         assert(VirtualAlloc(image + offset, 128, MEM_COMMIT, PAGE_READWRITE));
@@ -81,11 +81,36 @@ void runnerMapping() {
     game::image.coff_timestamp = 1794606036;
     assert(init() && runtime.slot == 23);
     runtime = {};
+    stub[16] = 0;
+    assert(!init() && runtime.slot < 0);
+    game::image.image_size = lmb;
+    memcpy(pin + 22, "\x65\x48\x8b\x14\x25\x58\0\0\0\x48\x89\xce\x48\x8b\x04\xc2", 16);
+    auto &index = *reinterpret_cast<uint32_t *>(image + 0x6e08b2c);
+    assert(init() && runtime.slot == 0 && runtime.size == lmb);
+    runtime = {};
+    index = 9;
+    assert(init() && runtime.slot == 9);
+    runtime = {};
+    index = 128;
+    assert(!init() && runtime.slot < 0);
+    index = 0;
+    pin[37] ^= 1;
+    assert(!init());
+    pin[37] ^= 1;
+    pin[18] ^= 4;
+    assert(!init());
+    pin[18] ^= 4;
+    game::image.image_size = lmb + 1;
+    assert(!init());
+    game::image.image_size = lmb;
+    game::image.coff_timestamp++;
+    assert(!init());
+    game::image.coff_timestamp--;
     release[0] = 0;
     assert(!init() && runtime.slot < 0);
     game::image = {};
     assert(VirtualFree(image, 0, MEM_RELEASE));
-    puts("PASS Vodka 1.0.2.1 mapped TLS accessor and unsupported runtime guard");
+    puts("PASS VODKA mapped TLS, LMB 0.9.1 native TLS, bad index, accessor, image and timestamp");
 }
 void steelTest() {
     using namespace steelSpawn;

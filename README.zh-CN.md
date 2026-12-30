@@ -34,10 +34,15 @@ Enhanced Trucks 给 GTA VI 故事模式里的商用车带来两类玩法。开�
 
 **适配环境** · GTA VI 1.0.2.1 故事模式 · Windows x64 · [VODKA](https://github.com/skuza-oss/vodka) · [VISE Windows Runner 0.8.0+](https://github.com/letilav0/VISE/releases)
 
-1. 把 **[EnhancedTrucks-0.9.63-Windows-x64.zip](https://github.com/GrandBirdWatch/enhanced-trucks/releases/download/v0.9.63/EnhancedTrucks-0.9.63-Windows-x64.zip)** 完整解压到游戏和 VODKA 目录之外。双击 **Install Enhanced Trucks.cmd**，输入含 `vodka.exe` 的外置加载器目录。
-2. 安装器先查找已验证的倒车蜂鸣声。首次安装时会尝试识别游戏目录，必要时请指定含 `audio.rpf` 的目录。安装器只读原版文件，按需下载并校验 vicerpf 和 FFmpeg，在外置加载器内生成 `ramp-warning.wav`。单独复制 ASI 会漏掉警示音。
-3. 升级时按提示确认备份。已加载的 `MuleRamp.asi` 会沿用原文件名。先卸车、收板、离开吊篮，等其他插件空闲后按 **F4 → Extensions & Custom Menus → Reload Eligible Plugins**。这会重载所有符合条件的插件。
-4. 在 `vise.log` 的本次重载记录里核对 `Enhanced Trucks 0.9.63 ready` 和 `local reversing beep available`。站在车旁放板，听到倒车声后确认收放到位时停止。
+**公开版 v0.9.63** 的玩家包和源码包仅支持 VODKA。首次安装时，将 **[EnhancedTrucks-0.9.63-Windows-x64.zip](https://github.com/GrandBirdWatch/enhanced-trucks/releases/download/v0.9.63/EnhancedTrucks-0.9.63-Windows-x64.zip)** 完整解压到游戏和加载器目录之外。双击 **Install Enhanced Trucks.cmd**，选择含 `vodka.exe` 的目录。
+
+**当前仓库源码** 另适配原生 LMB 0.9.1 和 VISE 1.1.0。按[开发说明](docs/DEVELOPMENT.md)构建后，在仓库根目录运行 `.\installer\Install.ps1`。使用 LMB 时，选择含 `larp.exe` 的根目录，即 `bin` 的上一级。
+
+使用当前安装器升级前，先卸车、收板、离开吊篮。安装器在替换已有 ASI 前会检查当前 VISE 会话的单插件监视器。检查未通过时保留旧版。公开版 v0.9.63 的安装器没有这项检查。
+
+安装器会复用已验证的倒车蜂鸣声，或从本机游戏档案只读提取并生成 `ramp-warning.wav`。若出现提示，请选择含 `audio.rpf` 的目录。安装器会按需下载并校验 vicerpf 和 FFmpeg。单独复制 ASI 会漏掉警示音。
+
+在 `vise.log` 的本次会话记录中核对 `Enhanced Trucks 0.9.63 ready` 和 `local reversing beep available`。站在车旁放板，确认收放到位时蜂鸣声停止。
 
 ## 源码与许可
 
