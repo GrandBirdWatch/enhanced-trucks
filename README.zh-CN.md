@@ -24,7 +24,7 @@
 
 1. **[下载 Windows 玩家包](https://github.com/GrandBirdWatch/enhanced-trucks/releases/latest)**，在附件里选以 `-Windows-x64.zip` 结尾的文件。
 2. 右键选择「全部解压」，放在游戏和启动器目录之外。保留这个文件夹，方便以后[卸载](#uninstall)。
-3. 双击 **Install.bat**。若列出多个启动器，选平时用的那个。看到 **DONE** 就装好了。
+3. 双击 **Install.bat**。选中启动器，核对目录，输入 Y 并回车确认。看到 **DONE** 就装好了。
 
 **升级**　解压新包，双击里面的 **Install.bat**。
 
@@ -71,4 +71,4 @@
 
 ## 卸载
 
-先结束运输任务、卸货、收板并离开吊篮。双击解压文件夹里的 **Uninstall.bat**，看到 **DONE** 即可。个人设置会保留。
+先结束运输任务、卸货、收板并离开吊篮。双击解压文件夹里的 **Uninstall.bat**，选中启动器并输入 Y 确认。看到 **DONE** 即可。个人设置会保留。

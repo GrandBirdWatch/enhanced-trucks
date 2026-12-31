@@ -6,8 +6,6 @@ $install = Join-Path $Package 'installer/Install.ps1'
 $originalInstaller = [IO.File]::ReadAllBytes($install)
 $warning = Join-Path $Package 'installer/Warning.ps1'
 $original = [IO.File]::ReadAllBytes($warning)
-$pythonSetup = Join-Path $Package 'setup/setup.py'
-$originalPy = [IO.File]::ReadAllBytes($pythonSetup)
 $gameFolder = (New-Item -ItemType Directory -Path "$base/Mock GTA VI").FullName
 # A loose EXE in Downloads must not turn all its subfolders into game folders.
 New-Item -ItemType File -Path "$base/game_scarlett_master.exe","$Sandbox/game_scarlett_master.exe" | Out-Null
@@ -15,21 +13,10 @@ New-Item -ItemType File -Path "$gameFolder/game_scarlett_master.exe","$gameFolde
 $env:APPDATA = "$base/AppData"
 $env:ET_CHILD = $null
 New-Item -ItemType Directory -Path "$env:APPDATA/app.tequila.launcher","$env:APPDATA/app.skuza.vodka" | Out-Null
-# Replace process enumeration only in this temporary extracted copy.
-$shim = @"
-
-def running_paths(names):
-    if os.environ.get('ET_OFFLINE'): return []
-    assert os.environ['ET_CHILD'].endswith(names)
-    return [os.environ['ET_CHILD']]
-
-def search_pc(seconds=None):
-    return {name: [os.environ['ET_CHILD']] if os.environ['ET_CHILD'].endswith(name) else [] for name in RUNNERS}
-
-def vodka_dirs(): return []
-
-"@
-[IO.File]::AppendAllText($pythonSetup,$shim)
+# Limit scanning to the temporary launchers, leaving selection and confirmation intact.
+$discovery = Join-Path $Package 'setup/launcher.py'
+$originalDiscovery = [IO.File]::ReadAllBytes($discovery)
+[IO.File]::AppendAllText($discovery, "`ndef _locations(): return [(Path(os.environ['ET_ROOT']), 0)]`n")
 function Expect-Refusal([scriptblock]$Action,[string]$Text) {
     try { & $Action } catch {
         if ($_.Exception.Message -like "*$Text*") { return }
@@ -63,7 +50,16 @@ if ($env:ET_CHILD) {
     $fixture = $env:ET_CLIP
 }
 function Find-TruckGame { return 'fixture' }
-function New-TruckWarning { return $fixture }
+function New-TruckWarning($Game, $Work) {
+    if ($env:ET_CHILD -and $Workspace -ne $package) {
+        if ((Split-Path -Parent $Work) -ne $package -or $env:TEMP -ne $Work -or $env:TMP -ne $Work -or
+            $env:APPDATA -ne $Work -or $env:LOCALAPPDATA -ne $Work -or $env:USERPROFILE -ne $Work -or $env:FFREPORT) {
+            throw 'Audio tools or scratch files outside this mod'
+        }
+        [IO.File]::WriteAllText((Join-Path $Work 'fake-tool-output'), 'test')
+    }
+    return $fixture
+}
 function Get-TruckProcesses {
     if ($env:ET_OFFLINE) { return }
     $core = [pscustomobject]@{FileName=(Join-Path $testRoot 'vise_core.dll')}
@@ -111,7 +107,8 @@ try {
         } elseif ($testExe -eq 'vodka.exe') { $bundle.version='0.8.0' }
         $bundle | ConvertTo-Json | Set-Content "$testRoot/vise-bundle.json"
         Set-Content "$testRoot/audio.rpf" 'mock'
-        Expect-Refusal { & $install } 'external runner'
+        Expect-Refusal { & $install } 'Select and confirm'
+        Expect-Refusal { & $install -Runner $testRoot } 'external runner'
         Remove-Item -LiteralPath "$testRoot/audio.rpf"
         Set-Content "$base/common.rpf" 'mock'
         Expect-Refusal { & $install -Runner $testRoot } 'external runner'
@@ -120,19 +117,20 @@ try {
         Expect-Refusal { & $install -Runner $testRoot } 'external runner'
         Remove-Item -LiteralPath "$testRoot/game_scarlett_master.exe"
         Write-FixtureLog 'false'
-        Expect-Refusal { & $install } 'No active VISE'
+        Expect-Refusal { & $install -Runner $testRoot } 'No active VISE'
         Write-FixtureLog 'true'
         Add-Content "$testRoot/vise.log" -Value 'vise_core bootstrap started; root=wrong' -Encoding UTF8
-        Expect-Refusal { & $install } 'No active VISE'
+        Expect-Refusal { & $install -Runner $testRoot } 'No active VISE'
         Write-FixtureLog 'true'
         Set-Content "$folder/MuleRamp.asi" 'integrated'
-        Expect-Refusal { & $install } 'MuleRamp.asi preserved'
+        Expect-Refusal { & $install -Runner $testRoot } 'MuleRamp.asi preserved'
         if ((Get-Content "$folder/MuleRamp.asi") -ne 'integrated') { throw 'Wrong plugin modified' }
         Remove-Item -LiteralPath "$folder/MuleRamp.asi"
         foreach ($config in 'app.tequila.launcher','app.skuza.vodka') {
             $conf = "$env:APPDATA/$config/launcher-config.json"
             if (Test-Path -LiteralPath $conf) { Remove-Item -LiteralPath $conf }
         }
+        $env:USERPROFILE = (New-Item -ItemType Directory -Path "$testRoot/Outside").FullName
         $env:LOCALAPPDATA = $base
         $env:ET_CHILD = $childPath
         $env:ET_ROOT = $testRoot
@@ -145,15 +143,23 @@ try {
                 ConvertTo-Json | Set-Content "$env:APPDATA/$app/launcher-config.json" -Encoding UTF8
         }
         function Invoke-PlayerButton([string]$Button) {
-            $lines = @('' | & "$Package/$Button.bat" --plain)
+            $lines = @(@('M',$testRoot,'Y') | & "$Package/$Button.bat" --plain)
             if ($LASTEXITCODE -or !($lines -match 'DONE')) { throw "Button $Button failed. $lines" }
+            if ((Get-ChildItem -LiteralPath $env:USERPROFILE -Force) -or !(Test-Path "$Package/Install.log") -or (Get-ChildItem $Package -Filter 'Work-*') -or
+                (Get-ChildItem $folder -Filter '*.bak') -or (Get-ChildItem $folder -Filter '*.tmp')) {
+                throw 'Unexpected workspace, log or backup location'
+            }
         }
         $env:ET_OFFLINE = '1'
         Remove-Item -LiteralPath "$testRoot/vise.log"
         if ($testExe -in 'larp.exe','vodka.exe','vodka-continued.exe') {
             New-Item -ItemType File -Path "$testRoot/$([IO.Path]::GetFileNameWithoutExtension($testExe))-znver5.exe" | Out-Null
         }
+        $cancel = @(@('M',$testRoot,'N') | & "$Package/Install.bat" --plain)
+        if (!$LASTEXITCODE -or !($cancel -match 'Cancelled') -or (Test-Path $asi)) { throw "No install consent: $cancel" }
         Invoke-PlayerButton 'Install'
+        $cancel = @(@('M',$testRoot,'N') | & "$Package/Uninstall.bat" --plain)
+        if (!$LASTEXITCODE -or !($cancel -match 'Cancelled') -or !(Test-Path $asi)) { throw "No uninstall consent: $cancel" }
         Invoke-PlayerButton 'Install'
         & $install -Runner $testRoot -Check
         Invoke-PlayerButton 'Uninstall'
@@ -165,31 +171,31 @@ try {
         $env:ET_OFFLINE = $null
         Write-FixtureLog 'true'
         $simulateTimeout = $true
-        Expect-Refusal { & $install } 'Mock timeout'
+        Expect-Refusal { & $install -Runner $testRoot } 'Mock timeout'
         $simulateTimeout = $false
         if ((Test-Path $asi) -or (Test-Path "$folder/EnhancedTrucks-assets")) { throw 'Failed install left resources' }
         Invoke-PlayerButton 'Install'
-        & $install -Check
-        & $install
+        & $install -Runner $testRoot -Check
+        & $install -Runner $testRoot
         if ((Get-FixtureHash $audio) -ne $hash -or (Test-Path "$testRoot/native/plugins")) { throw 'Wrong resource' }
         $simulateTimeout = $true
-        Expect-Refusal { & $install -Uninstall } 'Mock timeout'
+        Expect-Refusal { & $install -Runner $testRoot -Uninstall } 'Mock timeout'
         $simulateTimeout = $false
-        & $install -Check
+        & $install -Runner $testRoot -Check
         Invoke-PlayerButton 'Uninstall'
         $env:ET_CHILD = $null
-        & $install -Uninstall
+        & $install -Runner $testRoot -Uninstall
         if ((Test-Path $asi) -or (Test-Path "$folder/EnhancedTrucks-assets")) { throw 'Incomplete uninstall' }
-        & $install
+        & $install -Runner $testRoot
         [IO.File]::Move($asi,"$asi.save")
         Set-Content $asi 'changed'
-        Expect-Refusal { & $install -Uninstall } 'modified plugin preserved'
+        Expect-Refusal { & $install -Runner $testRoot -Uninstall } 'modified plugin preserved'
         if ((Get-Content $asi) -ne 'changed') { throw 'Modified ASI removed' }
         Remove-Item -LiteralPath $asi
         [IO.File]::Move("$asi.save",$asi)
         Set-Content $audio 'custom'
-        Expect-Refusal { & $install -Check } 'Unexpected ramp-warning.wav'
-        & $install -Uninstall
+        Expect-Refusal { & $install -Runner $testRoot -Check } 'Unexpected ramp-warning.wav'
+        & $install -Runner $testRoot -Uninstall
         if ((Get-Content $audio) -ne 'custom' -or (Get-Content "$folder/other.asi") -ne 'other' -or
             (Get-Content "$testRoot/MuleRamp.ini") -ne 'keep' -or (Test-Path $asi)) { throw 'Ownership failure' }
         if (Get-ChildItem $folder -Filter '*.bak') { throw 'Redundant backups' }
@@ -203,7 +209,7 @@ try {
             if (!$offline) { [IO.File]::Copy($oldPath,"$folder/.vise-hot/MuleRamp.1.112.asi") }
             Invoke-PlayerButton 'Install'
             & $install -Runner $testRoot -Check
-            if ((Get-FixtureHash "$oldPath.$previousHash.bak") -ne $previousHash -or
+            if ((Get-FixtureHash "$Package/Backups/$([IO.Path]::GetFileName($oldPath)).$($previousHash.Substring(0,16)).bak") -ne $previousHash -or
                 (Get-FixtureHash $oldPath) -ne (Get-FixtureHash "$Package/plugins/EnhancedTrucks.asi")) {
                 throw 'Previous standalone version not upgraded in place'
             }
@@ -216,10 +222,10 @@ try {
     $bad = Join-Path $base 'Broken'
     Copy-Item -LiteralPath $Package -Destination $bad -Recurse
     Set-Content "$bad/plugins/EnhancedTrucks.asi" 'broken'
-    Expect-Refusal { & "$bad/installer/Install.ps1" } 'checksum mismatch'
+    Expect-Refusal { & "$bad/installer/Install.ps1" -Runner $testRoot } 'checksum mismatch'
     Write-Host 'PASS corrupt package refused'
 } finally {
     [IO.File]::WriteAllBytes($install,$originalInstaller)
-    [IO.File]::WriteAllBytes($pythonSetup,$originalPy)
+    [IO.File]::WriteAllBytes($discovery,$originalDiscovery)
     [IO.File]::WriteAllBytes($warning,$original)
 }

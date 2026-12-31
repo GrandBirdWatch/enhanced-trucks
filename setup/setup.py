@@ -48,19 +48,6 @@ def setup_subst(**dirs):
     log.subst = sorted(pairs, key=lambda p: -len(p[0]))
 
 
-def running_paths(names):
-    """Full paths of running processes with these exe names (PowerShell Get-Process; empty if not available)."""
-    stems = ','.join(os.path.splitext(n)[0] for n in names)
-    try:
-        r = subprocess.run([os.path.join(os.environ['SystemRoot'], 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), '-NoProfile', '-NonInteractive', '-Command',
-                            '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); '
-                            f'Get-Process -Name {stems} -ErrorAction SilentlyContinue | ForEach-Object {{ $_.Path }}'],
-                           capture_output=True, text=True, encoding="utf8", errors="replace", timeout=30)
-        return [l.strip() for l in r.stdout.splitlines() if l.strip()]
-    except (OSError, subprocess.SubprocessError):
-        return []
-
-
 def vodka_config(part='paths'):
     """One part of VODKA's launcher-config.json (%APPDATA%\\app.skuza.vodka, or beside the launcher; on Linux ~/.config/vodka,
     with Linux paths in it)."""
@@ -141,17 +128,6 @@ def same(a, b):
     except OSError: return False
 
 
-def running_candidates():
-    # Only the game child can switch this plugin. Its VISE root is one level up.
-    for p in running_paths(RUNNERS):
-        d, exe = os.path.split(p)
-        if exe.lower() == TEQUILA:
-            if not tequila_native(d): continue
-            d = os.path.dirname(d)
-        if os.path.isfile(os.path.join(d,'vise_core.dll')):
-            yield exe, d
-
-
 def find_game(mods):
     """Use the active launcher's own config, never a different installed launcher."""
     tries = []
@@ -204,7 +180,7 @@ def search_pc(seconds=None):
     global _seen
     if _seen is not None: return _seen
     import ctypes, time
-    want = {*RUNNERS, EXE.lower()}
+    want = {EXE.lower()}
     _seen = {w: [] for w in want}
     linux = wine()
     end, home, done = time.time() + (seconds or (30 if linux else 15)), os.path.expanduser('~'), set()
@@ -240,34 +216,3 @@ def valid_root(d):
             os.path.isfile(os.path.join(d, 'vise-bundle.json')) and
             os.path.isdir(os.path.join(d,'plugins')) and
             any(os.path.isfile(os.path.join(d, n)) for n in RUNNERS))
-
-
-def mods_candidates(search=True):
-    """Prefer the running game. With no game, find installed runners from config and disk."""
-    running = list(running_candidates())
-    if running:
-        return running
-    found = []
-    def add(d):
-        if not d: return
-        d = os.path.abspath(d)
-        if tequila_native(d): d = os.path.dirname(d)
-        if valid_root(d) and not any(same(d, x[1]) for x in found):
-            found.append(('installed',d))
-    for cfg in (tequila_config(), vodka_config()):
-        exe = cfg.get('larpExe')
-        if isinstance(exe, str) and exe: add(os.path.dirname(exe))
-        mods = cfg.get('modsDir')
-        if isinstance(mods, str) and mods: add(os.path.dirname(mods))
-    for d in vodka_dirs(): add(d)
-    la = os.environ.get('LOCALAPPDATA')
-    if la:
-        for layer in ('Tequila', 'VODKA', 'larp'): add(os.path.join(la,layer))
-    if search:
-        paths = search_pc(seconds=3)
-        for name in RUNNERS:
-            for exe in paths.get(name, []):
-                d = os.path.dirname(exe)
-                if any(x.lower().startswith(('backup','vodka-backup','.vise-hot')) for x in os.path.normpath(d).split(os.sep)): continue
-                add(d)
-    return found

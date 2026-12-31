@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.66
+
+- Scan for all supported launchers and require an explicit choice and confirmation before installation or removal.
+- Keep setup logs, verified backups and temporary work in the extracted package folder.
+
 ## 0.9.65
 
 - Added Tequila Native PC and LMB support. Fixed the ramp warning sound path on Tequila.

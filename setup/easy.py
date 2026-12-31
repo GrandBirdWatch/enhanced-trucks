@@ -4,6 +4,7 @@ import datetime, os, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE); sys.dont_write_bytecode = True
 import setup as S
+import launcher
 import look
 from look import say, yes
 
@@ -26,7 +27,7 @@ def window(title, ps):
     ps = ('Add-Type -AssemblyName System.Windows.Forms; [Console]::OutputEncoding=[Text.Encoding]::UTF8; '
           '$o=New-Object Windows.Forms.Form -Property @{TopMost=$true}; ' + ps)
     try:
-        r = subprocess.run([os.path.join(os.environ['SystemRoot'], 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), '-NoProfile', '-STA', '-Command', ps], capture_output=True, text=True, encoding='utf-8', errors='replace')
+        r = subprocess.run([os.path.join(os.environ['SystemRoot'], 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), '-NoProfile', '-STA', '-Command', ps], env=dict(os.environ, USERPROFILE=os.getcwd()), capture_output=True, text=True, encoding='utf-8', errors='replace')
         for l in r.stdout.splitlines():                           # only this line proves that the window was there
             if l.startswith('CHOSEN:'): return l[7:].strip()
     except OSError:
@@ -79,22 +80,21 @@ def game_folder(mods):
                   S.is_game, f'This folder must contain {S.EXE} and audio.rpf.')
 
 
-def mods_folder(removing=False):
-    found = S.mods_candidates()
-    if removing:
-        owned = [(w,d) for w,d in found if os.path.isfile(os.path.join(d,'plugins','EnhancedTrucks-assets','install.json'))]
-        if owned: found = owned
-    return choose('Launcher', found, 'Choose the folder containing your launcher and VISE',
-                  S.valid_root, 'Choose the launcher folder with vise_core.dll and plugins.')
-
-
 def run(kind):
     removing = kind == 'uninstall'
     action = 'Remove' if removing else 'Install'
     stages[:] = ['Folders', action]
     look.steps(*stages)
     stage('Folders', 'your folders')
-    mods = mods_folder(removing)
+    mods = launcher.select_launcher('Enhanced Trucks', kind, plain=not look.styled)
+    with launcher.local_workspace(ROOT, mods) as work:
+        apply(kind, removing, action, mods, work)
+
+
+def apply(kind, removing, action, mods, work):
+    open_log(kind)
+    if not S.valid_root(mods):
+        raise S.Fail('Choose an external VISE launcher folder with a plugins directory.')
     legacy = any(os.path.isfile(os.path.join(mods, 'plugins', name))
                  for name in ('MuleRamp.asi', 'MuleRamp.tequila4.asi.bak'))
     game = None if removing or legacy else game_folder(mods)
@@ -103,12 +103,13 @@ def run(kind):
     say('Launcher: ' + os.path.basename(mods))
     say(('Remove' if removing else 'Install') + ' Enhanced Trucks through VISE.')
     args = [os.path.join(os.environ['SystemRoot'], 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
-            os.path.join(ROOT, 'installer', 'Install.ps1'), '-Runner', mods]
+            os.path.join(ROOT, 'installer', 'Install.ps1'), '-Runner', mods, '-Workspace', str(work)]
     if game: args += ['-Game', game]
     if removing: args.append('-Uninstall')
     with look.no_stop(), look.Bar([1, 3]) as bar:
         bar.step(1, 'Checking files and launcher')
-        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        proc = subprocess.Popen(args, env=dict(os.environ, USERPROFILE=str(work)),
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, encoding='utf-8', errors='replace')
         lines = []
         S.log.echo = lambda t: None
@@ -135,6 +136,14 @@ def not_done(kind, word, tone, why, advice=''):
     if advice: say(advice)
 
 
+def open_log(kind):
+    logpath = os.path.join(ROOT, "Install.log")
+    S.log.open(logpath, append=True)
+    S.log.echo = lambda t: None
+    S.log(f"---- {kind} {datetime.datetime.now():%Y-%m-%d %H:%M}")
+    S.log.echo = say
+
+
 def main():
     kind = sys.argv[1]
     look.start(plain='--plain' in sys.argv[2:] or S.wine())
@@ -151,13 +160,13 @@ def main():
            for folder in Path(logpath).parents):
         say('Extract the ZIP outside the game and launcher folders.')
         return 1
-    S.log.open(logpath, append=True)
-    S.log.echo = lambda t: None
-    S.log(f'---- {kind} {datetime.datetime.now():%Y-%m-%d %H:%M}')
-    S.log.echo = say
     try:
         {'install': install, 'uninstall': uninstall}[kind]()
         return 0
+    except (launcher.Cancelled, OSError) as e:
+        S.log.echo = lambda t: None
+        S.log(f'STOPPED: {e}')
+        not_done(kind, 'Stopped.', 'title', str(e))
     except S.Fail as e:
         S.log.echo = lambda t: None
         S.log(f'STOPPED: {e}')
@@ -172,7 +181,7 @@ def main():
         S.log(traceback.format_exc())
         not_done(kind, 'Error', 'warn', f'{type(e).__name__}: {e}')
     finally: look.end()
-    say('More detail is in Install.log, in this folder.')
+    if S.log.f: say('More detail is in Install.log, in this folder.')
     return 1
 
 

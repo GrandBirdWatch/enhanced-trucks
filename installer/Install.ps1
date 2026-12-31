@@ -1,6 +1,6 @@
 #requires -Version 5.1
 [CmdletBinding()]
-param([string]$Runner, [string]$Game, [switch]$Update, [switch]$Check, [switch]$Uninstall)
+param([string]$Runner, [string]$Workspace, [string]$Game, [switch]$Update, [switch]$Check, [switch]$Uninstall)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 . "$PSScriptRoot/Session.ps1"
@@ -12,7 +12,7 @@ function Get-TruckDigest([string]$Path) {
     } finally { $sha.Dispose() }
 }
 if ($Check -and $Uninstall) { throw 'Choose one operation.' }
-if (!$Runner) { $Runner = (Find-TruckSession '').Root }
+if (!$Runner) { throw 'Select and confirm a launcher using Install.bat or Uninstall.bat.' }
 $root = (Get-Item -LiteralPath $Runner -ErrorAction Stop).FullName
 for ($d = Get-Item -LiteralPath $root; $d; $d = $d.Parent) {
     # Downloads can contain a loose EXE alongside a separate launcher archive.
@@ -52,12 +52,13 @@ if ($candidates.Count -gt 1 -and (Test-TruckRunning $root)) {
 $tequila = $launcher -eq 'tequila.exe'
 $native = $launcher -like 'larp*.exe'
 $files = @('vise_core.dll','vise-bundle.json','xinput1_4.dll')
-if ($tequila) {
+if ($tequila -and (Test-Path -LiteralPath (Join-Path $root 'native'))) {
     $child = Get-Item -LiteralPath (Join-Path $root 'native') -Force
     if (!$child.PSIsContainer -or ($child.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw 'Expected a regular native directory.'
     }
-    $files += @('tequila.exe','native\tequila.exe')
+    if (Test-Path -LiteralPath (Join-Path $root 'native\tequila.exe')) { $files += 'native\tequila.exe' }
+    $files += 'tequila.exe'
 } elseif ($native) { $files += @($launcher,'larp_runtime.dll') } else { $files += $launcher }
 foreach ($file in $files) {
     $path = Join-Path $root $file
@@ -78,6 +79,28 @@ if (!$plugins.PSIsContainer -or ($plugins.Attributes -band [IO.FileAttributes]::
 }
 $dest = Join-Path $plugins.FullName 'EnhancedTrucks.asi'
 $package = Split-Path -Parent $PSScriptRoot
+for ($dir = Get-Item -LiteralPath $package -Force; $dir; $dir = $dir.Parent) {
+    if (($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        [IO.File]::Exists((Join-Path $dir.FullName 'vise_core.dll')) -or
+        [IO.File]::Exists((Join-Path $dir.FullName 'audio.rpf')) -or
+        ([IO.File]::Exists((Join-Path $dir.FullName 'common.rpf')) -and
+         [IO.File]::Exists((Join-Path $dir.FullName 'data.rpf')))) {
+        throw 'Extract the mod to an unlinked folder outside the game and launcher.'
+    }
+}
+if ($Workspace) {
+    $scratch = Get-Item -LiteralPath $Workspace -Force
+    Assert-TruckPath $scratch.FullName
+    if (!$scratch.PSIsContainer -or $scratch.Parent.FullName -ne $package -or
+        $scratch.Name -notmatch '^Work-[a-z0-9_]+$') { throw 'Invalid package work folder.' }
+    $Workspace = $scratch.FullName
+} else { $Workspace = $package }
+$backups = Join-Path $package 'Backups'
+function Assert-TruckBackups {
+    if (!(Test-Path -LiteralPath $backups)) { $null = [IO.Directory]::CreateDirectory($backups) }
+    Assert-TruckPath $backups
+    if (![IO.Directory]::Exists($backups)) { throw 'Invalid Backups folder in extracted mod.' }
+}
 $src = Join-Path $package 'plugins/EnhancedTrucks.asi'
 if (Test-Path -LiteralPath (Join-Path $package 'src/EnhancedTrucks.cpp') -PathType Leaf) {
     $src = Join-Path $package 'build/EnhancedTrucks.asi'
@@ -205,9 +228,14 @@ if ($exists) {
 }
 if (!$Uninstall -and !$integrated -and !$Game -and !$native) { $Game = Find-TruckGame }
 $id = [guid]::NewGuid().ToString('N')
-$stage = "$dest.$id.tmp"
-$backup = "$dest.$id.bak"
-$newReceipt = "$receipt.$id.tmp"
+# Windows requires same-volume files for the final atomic replacement.
+$localSwap = [IO.Path]::GetPathRoot($Workspace) -eq [IO.Path]::GetPathRoot($dest)
+$stageDir = if ($localSwap) { $Workspace } else { $plugins.FullName }
+$stage = Join-Path $stageDir "Truck-$id.tmp"
+$newReceipt = Join-Path $stageDir "Receipt-$id.tmp"
+$oldReceipt = Join-Path $stageDir "Receipt-$id.bak"
+if ($exists) { Assert-TruckBackups }
+$backup = if ($localSwap) { Join-Path $backups "$pluginStem.$id.bak" } else { "$dest.$id.bak" }
 $hadWave = Test-Path -LiteralPath $wave
 $hadAssets = Test-Path -LiteralPath $assets
 $hadWaveDir = Test-Path -LiteralPath $waveDir
@@ -260,15 +288,13 @@ try {
         ($exists -and (Get-TruckDigest $dest) -ne $old) -or
         ($owned -and (Get-TruckDigest $receipt) -ne $recordDigest) -or
         (!$owned -and (Test-Path -LiteralPath $receipt))) { throw 'Installation changed during staging.' }
-    if ($knownSource -and !(Test-Path -LiteralPath $saved)) {
-        [IO.File]::Copy($dest,$saved)
-        if ((Get-TruckDigest $saved) -ne $oldTequila) { throw 'Backup failed verification.' }
-    }
-    if (!$Uninstall -and $exists -and !$integrated) {
-        $previous = "$dest.$old.bak"
+    if (!$Uninstall -and $exists) {
+        Assert-TruckBackups
+        $previous = Join-Path $backups "$pluginStem.asi.$($old.Substring(0,16)).bak"
         if (Test-Path -LiteralPath $previous) { Assert-TruckPath $previous }
         else { [IO.File]::Copy($dest,$previous) }
         if ((Get-TruckDigest $previous) -ne $old) { throw 'Backup failed verification. Existing plugin preserved.' }
+        Write-Host "Verified previous plugin in $previous"
     }
     if (!$liveInstall) { Assert-TruckOffline }
     if ($Uninstall -and !$liveInstall) {
@@ -298,12 +324,12 @@ try {
         Remove-TruckAssets $record
         Write-Host 'Enhanced Trucks uninstalled.'
     } else {
-        if ($owned) { [IO.File]::Replace($newReceipt,$receipt,"$receipt.$id.bak") }
+        if ($owned) { [IO.File]::Replace($newReceipt,$receipt,$oldReceipt) }
         else { [IO.File]::Move($newReceipt,$receipt) }
         Write-Host 'Enhanced Trucks installed.'
     }
     if ($exists -and (Get-TruckDigest $backup) -eq $old) { [IO.File]::Delete($backup) }
-    if (!$Uninstall -and $owned -and (Get-TruckDigest "$receipt.$id.bak") -eq $recordDigest) { [IO.File]::Delete("$receipt.$id.bak") }
+    if (!$Uninstall -and $owned -and (Get-TruckDigest $oldReceipt) -eq $recordDigest) { [IO.File]::Delete($oldReceipt) }
 } catch {
     if ($swapped -and (Test-Path -LiteralPath $dest -PathType Leaf) -and (Get-TruckDigest $dest) -eq $target) {
         Assert-TruckFiles

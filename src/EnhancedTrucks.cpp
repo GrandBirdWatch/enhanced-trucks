@@ -1690,7 +1690,7 @@ static void run() {
     bool running = settings::master.load(), removing = false;
     if (running)
         startModules();
-    logLine("Enhanced Trucks 0.9.65 ready.");
+    logLine("Enhanced Trucks 0.9.66 ready.");
     uint64_t last = GetTickCount64();
     for (;;) {
         scriptWait(running ? 0 : 120);
@@ -1807,7 +1807,7 @@ static void cleanup() {
 #ifndef MULE_TEST
 VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info) {
     mule::settings::load();
-    return game::start(host, info, "Enhanced Trucks", "0.9.65", {game::script<mule::run>}, mule::keyboard);
+    return game::start(host, info, "Enhanced Trucks", "0.9.66", {game::script<mule::run>}, mule::keyboard);
 }
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1 *) {
     mule::debugMenu::detach();

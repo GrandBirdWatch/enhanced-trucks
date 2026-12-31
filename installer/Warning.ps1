@@ -54,6 +54,7 @@ function New-TruckWarning([string]$Game, [string]$Work) {
         !(Test-Path -LiteralPath (Join-Path $Game 'game_scarlett_master.exe') -PathType Leaf)) {
         throw 'Expected the GTA VI 1.0.2.1 folder with audio.rpf.'
     }
+    if ($Work -eq $package) { throw 'Use Install.bat to prepare the local audio workspace.' }
     $rpf = Get-TruckTool 'vicerpf.exe' '1B663C494F79DCD6601F110A5987C1A7F8E1A8598DEE1C7EA6F8DEEBA5344347' `
         'https://github.com/0x000NULL/vicerpf/releases/download/v0.4.0/vicerpf-v0.4.0-windows-x64.zip' `
         '6A3161DFE80466B796E583E94589DCA2A98610C4BB42EF494FCF3DF600CA86FA' $Work
@@ -92,20 +93,32 @@ function Install-TruckWarning([string]$PluginsDir, [string]$Game, [switch]$Check
     if (Test-Path -LiteralPath $target) { throw "Unexpected ramp-warning.wav preserved at $target" }
     if ($Check) { throw 'Missing ramp-warning.wav' }
     $legacy = Join-Path $PluginsDir 'MuleRamp-assets\ramp-warning.wav'
-    $work = Join-Path $PluginsDir ('.truck-' + [guid]::NewGuid().ToString('N'))
-    $null = New-Item -ItemType Directory -Path $work
+    if (Test-TruckWarning $legacy) {
+        $source = $legacy
+    } else {
+        # Discovery has finished. Give conversion tools a private home and no report path.
+        $savedEnv = @{}
+        try {
+            foreach ($key in 'APPDATA','LOCALAPPDATA','USERPROFILE','HOME','FFREPORT') {
+                $savedEnv[$key] = [Environment]::GetEnvironmentVariable($key)
+                $value = if ($key -ne 'FFREPORT') { $Workspace }
+                [Environment]::SetEnvironmentVariable($key, $value, 'Process')
+            }
+            $source = New-TruckWarning $Game $Workspace
+        } finally {
+            foreach ($key in $savedEnv.Keys) {
+                [Environment]::SetEnvironmentVariable($key, $savedEnv[$key], 'Process')
+            }
+        }
+    }
+    $stage = Join-Path $stageDir "Warning-$id.tmp"
     try {
-        $source = if (Test-TruckWarning $legacy) { $legacy } else { New-TruckWarning $Game $work }
-        $stage = Join-Path $work 'verified.wav'
         [IO.File]::Copy($source,$stage)
         if (!(Test-TruckWarning $stage)) { throw 'Sound copy verification failed.' }
         $null = [IO.Directory]::CreateDirectory($versionDir)
         [IO.File]::Move($stage,$target)
         Write-Host "Verified reversing sound at $target"
     } finally {
-        $resolved = (Get-Item -LiteralPath $work -Force).FullName
-        if ((Split-Path -Parent $resolved) -eq $PluginsDir -and (Split-Path -Leaf $resolved) -match '^\.truck-[a-f0-9]{32}$') {
-            Remove-Item -LiteralPath $resolved -Recurse -Force
-        }
+        if (Test-TruckWarning $stage) { [IO.File]::Delete($stage) }
     }
 }

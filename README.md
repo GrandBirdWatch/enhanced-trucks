@@ -24,7 +24,7 @@ You’ll need 64-bit Windows, GTA VI 1.0.2.1 and [VISE](https://github.com/letil
 
 1. **[Get the Windows player ZIP](https://github.com/GrandBirdWatch/enhanced-trucks/releases/latest)**. Under Assets, choose the file ending in `-Windows-x64.zip`.
 2. Right-click the ZIP and choose **Extract All**. Pick a folder outside the game and launcher folders. Keep it for [uninstalling](#uninstall).
-3. Double-click **Install.bat**. If you see several launchers, pick the one you use. When you see **DONE**, you’re ready to play.
+3. Double-click **Install.bat**. Select your launcher, check the folder and press **Y** to confirm. When you see **DONE**, you’re ready to play.
 
 **Updating?** Extract the new ZIP and double-click **Install.bat** inside.
 
@@ -71,4 +71,4 @@ Park the **D7700** and leave the cab empty. Stand in the basket near the hinge a
 
 ## Uninstall
 
-Finish any deliveries, unload the truck, stow the ramp and leave the basket. Double-click **Uninstall.bat** in the extracted folder and wait for **DONE**. Your settings are kept.
+Finish any deliveries, unload the truck, stow the ramp and leave the basket. Double-click **Uninstall.bat** in the extracted folder, select the launcher and enter **Y** to confirm. Wait for **DONE**. Your settings are kept.

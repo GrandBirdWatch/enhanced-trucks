@@ -1,4 +1,4 @@
-# Enhanced Trucks · 0.9.65
+# Enhanced Trucks · 0.9.66
 
 [项目首页](../README.zh-CN.md) · [English](../README.md) · [安装](#安装与移除) · [编译](#编译与来源)
 

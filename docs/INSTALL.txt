@@ -3,19 +3,19 @@ Enhanced Trucks
 Windows x64 · GTA VI 1.0.2.1 · Tequila Native PC / LMB (VISE 1.1.0+) · VODKA / VODKA Continued (VISE 0.8.0+)
 
 安装与升级
-完整解压到游戏和启动器目录之外，双击 Install.bat，等待 DONE。
-首次安装可能需要联网。若列出多个启动器，选平时用的那个。
+完整解压到游戏和启动器目录之外，首次安装可能需要联网。双击 Install.bat。
+选中启动器，核对目录，输入 Y 并回车确认。等待 DONE。
 模组设置在 F4 → 扩展与自定义菜单 → Enhanced Trucks。
 
 卸载
 先结束运输任务、卸货、收板并离开吊篮。
-双击 Uninstall.bat，等待 DONE。个人设置会保留。
+双击 Uninstall.bat，选择要卸载的启动器，核对目录后输入 Y 确认，等待 DONE。个人设置会保留。
 
 Install or update
-Extract the ZIP outside the game and launcher folders. Double-click Install.bat and wait for DONE.
-The first install may need internet access. If several launchers appear, choose the one you use.
+Extract the ZIP outside the game and launcher folders. The first install may need internet access.
+Double-click Install.bat, select a launcher, check its folder and enter Y to confirm. Wait for DONE.
 Find settings under F4 → Extensions & Custom Menus → Enhanced Trucks.
 
 Uninstall
 Finish any deliveries, unload the truck, stow the ramp and leave the basket.
-Double-click Uninstall.bat and wait for DONE. Your settings are kept.
+Double-click Uninstall.bat, select the launcher and enter Y to confirm. Wait for DONE. Your settings are kept.

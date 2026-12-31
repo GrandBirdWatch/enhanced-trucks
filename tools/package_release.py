@@ -17,7 +17,7 @@ COMMON = {
     "README.md", "README.zh-CN.md", "THIRD_PARTY.md", "LICENSE", "VERSION", "CHANGELOG.md",
     "installer/Install.ps1", "installer/Warning.ps1", "docs/brand/enhanced-trucks.svg",
     "docs/images/car-on-ramp.jpg", "docs/images/carriers-at-sunset.jpg", "docs/images/d7700-basket.jpg",
-    "installer/Session.ps1", "setup/easy.py", "setup/look.py", "setup/setup.py",
+    "installer/Session.ps1", "setup/launcher.py", "setup/easy.py", "setup/look.py", "setup/setup.py",
     "docs/brand/install.svg", "docs/brand/controls.svg", "docs/brand/uninstall.svg",
     "docs/brand/install-zh.svg", "docs/brand/controls-zh.svg", "docs/brand/uninstall-zh.svg",
 }
@@ -111,6 +111,9 @@ def snapshot(draft):
     diff = files.keys() ^ (SOURCE | includes)
     if diff:
         raise ValueError(f"Review the source allowlist: {sorted(diff)}")
+    shared = ROOT.parent / "installer/launcher.py"
+    if shared.is_file() and shared.read_bytes().splitlines() != files["setup/launcher.py"].splitlines():
+        raise ValueError("Shared launcher changed. Run python installer/sync.py in gta6mod before packaging.")
     version = files["VERSION"].decode().strip()
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?", version):
         raise ValueError("Invalid VERSION")
@@ -144,7 +147,7 @@ def embedded_python():
         return {"setup/python/" + filename: z.read(filename) for filename in z.namelist()}
 
 
-def build(zig, sdk, draft=False):
+def build(zig, sdk, draft=False, include_tequila_upgrade=False):
     files, version, notes = snapshot(draft)
     base = f"EnhancedTrucks-{version}"
     releases = ROOT / "dist" / ("drafts" if draft else "releases")
@@ -159,7 +162,7 @@ def build(zig, sdk, draft=False):
         # A local build can include the matching Tequila migration binary and its sources.
         # Never substitute the standalone ASI for an installed bundle with extra features.
         migration = ROOT / "build/deps/TequilaUpgrade.bin"
-        include_migration = draft and migration.is_file()
+        include_migration = include_tequila_upgrade or (draft and migration.is_file())
         if include_migration:
             integrated = migration.read_bytes()
             sources = migration.with_name("TequilaUpgrade-source.zip").read_bytes()
@@ -204,6 +207,8 @@ def build(zig, sdk, draft=False):
         (out / "Release-Notes.md").write_bytes(files[notes])
         sums = "".join(f"{digest(p.read_bytes())}  {p.name}\n" for p in (player, src))
         (out / "SHA256SUMS.txt").write_bytes(sums.encode())
+        if draft:
+            dest = releases / ("v" + version + "-" + digest(src.read_bytes())[:10])
         if dest.exists():
             if (set(p.name for p in dest.iterdir()) != set(p.name for p in out.iterdir()) or
                     any(p.read_bytes() != (dest / p.name).read_bytes() for p in out.iterdir())):
@@ -220,4 +225,5 @@ if __name__ == "__main__":
     parser.add_argument("--zig", required=True)
     parser.add_argument("--sdk", required=True)
     parser.add_argument("--draft", action="store_true")
+    parser.add_argument("--include-tequila-upgrade", action="store_true")
     build(**vars(parser.parse_args()))
