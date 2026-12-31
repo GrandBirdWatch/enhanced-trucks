@@ -29,12 +29,9 @@ You’ll need 64-bit Windows, GTA VI 1.0.2.1 and [VISE](https://github.com/letil
 **Updating?** Extract the new ZIP and double-click **Install.bat** inside.
 
 <details>
-<summary>Supported launchers and VISE versions</summary>
+<summary>Supported launchers</summary>
 
-| Launcher | Minimum VISE version |
-| --- | --- |
-| Tequila Native PC, LMB | 1.1.0 |
-| VODKA, VODKA Continued | 0.8.0 |
+Works with Tequila Native PC, LMB, VODKA and VODKA Continued with VISE.
 
 </details>
 

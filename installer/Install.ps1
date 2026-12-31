@@ -68,10 +68,8 @@ foreach ($file in $files) {
     }
 }
 $bundle = Get-Content -LiteralPath (Join-Path $root 'vise-bundle.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-if ($bundle.target_build -ne '1.0.2.1' -or $bundle.platform -ne 'windows-x64' -or
-    [version]$bundle.version -lt [version]'0.8.0') { throw 'Expected VISE 0.8.0+ for Windows x64 and GTA VI 1.0.2.1.' }
-if (($tequila -or $native) -and [version]$bundle.version -lt [version]'1.1.0') {
-    throw 'Tequila Native and LMB require the VISE 1.1.0+ runner integration.'
+if ($bundle.target_build -ne '1.0.2.1' -or $bundle.platform -ne 'windows-x64') {
+    throw 'Expected a Windows x64 VISE installation for GTA VI 1.0.2.1.'
 }
 $plugins = Get-Item -LiteralPath (Join-Path $root 'plugins') -Force
 if (!$plugins.PSIsContainer -or ($plugins.Attributes -band [IO.FileAttributes]::ReparsePoint)) {

@@ -1,6 +1,6 @@
 Enhanced Trucks
 
-Windows x64 · GTA VI 1.0.2.1 · Tequila Native PC / LMB (VISE 1.1.0+) · VODKA / VODKA Continued (VISE 0.8.0+)
+Windows x64 · GTA VI 1.0.2.1 · Tequila Native PC, LMB, VODKA and VODKA Continued with VISE
 
 安装与升级
 完整解压到游戏和启动器目录之外，首次安装可能需要联网。双击 Install.bat。

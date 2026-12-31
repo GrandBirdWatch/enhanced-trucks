@@ -29,12 +29,9 @@
 **升级**　解压新包，双击里面的 **Install.bat**。
 
 <details>
-<summary>支持的启动器和 VISE 版本</summary>
+<summary>支持的启动器</summary>
 
-| 启动器 | VISE 最低版本 |
-| --- | --- |
-| Tequila 原生 PC 版、LMB | 1.1.0 |
-| VODKA、VODKA Continued | 0.8.0 |
+支持搭载 VISE 的 Tequila 原生 PC 版、LMB、VODKA 和 VODKA Continued。
 
 </details>
 

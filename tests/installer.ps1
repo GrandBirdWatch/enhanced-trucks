@@ -95,7 +95,7 @@ try {
         New-Item -ItemType File -Path $childPath,"$testRoot/vise_core.dll","$testRoot/xinput1_4.dll" | Out-Null
         Set-Content "$folder/other.asi" 'other'
         Set-Content "$testRoot/MuleRamp.ini" 'keep'
-        $bundle = @{version='1.1.0';platform='windows-x64';target_build='1.0.2.1'}
+        $bundle = @{version='custom-release';platform='windows-x64';target_build='1.0.2.1'}
         if ($testExe -eq 'tequila.exe') {
             $childPath = Join-Path $testRoot 'native\tequila.exe'
             New-Item -ItemType File -Path $childPath -Force | Out-Null
@@ -104,7 +104,7 @@ try {
             New-Item -ItemType File -Path "$testRoot/larp_runtime.dll" | Out-Null
             New-Item -ItemType Directory -Path "$testRoot/bin/plugins" | Out-Null
             Expect-Refusal { & $install -Runner "$testRoot/bin" } 'root larp.exe'
-        } elseif ($testExe -eq 'vodka.exe') { $bundle.version='0.8.0' }
+        } elseif ($testExe -eq 'vodka.exe') { $bundle.Remove('version') }
         $bundle | ConvertTo-Json | Set-Content "$testRoot/vise-bundle.json"
         Set-Content "$testRoot/audio.rpf" 'mock'
         Expect-Refusal { & $install } 'Select and confirm'

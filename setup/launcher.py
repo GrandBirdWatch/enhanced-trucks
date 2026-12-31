@@ -175,13 +175,7 @@ def _describe(root, processes):
     names = [label for label, exes in IMAGES.items() if any((root / n).is_file() for n in exes)]
     if not names or any(_linked(root / n) for n in ('plugins', 'vise_core.dll', 'vise-bundle.json', *EXES)):
         return None
-    try:
-        version = json.loads((root / 'vise-bundle.json').read_text('utf-8-sig')).get('version')
-    except (OSError, ValueError, AttributeError):
-        version = None
     label = ' / '.join(names)
-    if isinstance(version, str) and re.fullmatch(r'[0-9.a-zA-Z+-]+', version):
-        label += '   VISE ' + version
     states = set()
     for _, exe, _ in processes:
         if _root(exe.parent) != root:
