@@ -119,7 +119,10 @@ def apply(kind, removing, action, mods, work):
             if line.strip(): lines.append(line.strip())
         code = proc.wait()
         S.log.echo = say
-        if code: raise S.Fail(next((x for x in lines if not x.startswith(('[VISE]', 'WARNING:'))), 'Setup could not finish.'))
+        if code:
+            errors = [x for x in lines if not x.startswith(('[VISE]', 'WARNING:'))]
+            message = ' '.join(errors).partition(' + CategoryInfo')[0]
+            raise S.Fail(message or 'Setup could not finish. Check Install.log in this folder.')
     done(('Removed from ' if removing else 'Installed for ') + os.path.basename(mods) + '.')
 
 

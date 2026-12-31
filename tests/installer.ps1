@@ -170,8 +170,11 @@ try {
         Write-Host "PASS $testExe offline without game, VISE log or prior installation"
         $env:ET_OFFLINE = $null
         Write-FixtureLog 'true'
-        $simulateTimeout = $true
-        Expect-Refusal { & $install -Runner $testRoot } 'Mock timeout'
+        $writer = [IO.File]::Open("$testRoot/vise.log", 'Open', 'Write', 'ReadWrite')
+        try {
+            $simulateTimeout = $true
+            Expect-Refusal { & $install -Runner $testRoot } 'Mock timeout'
+        } finally { $writer.Dispose() }
         $simulateTimeout = $false
         if ((Test-Path $asi) -or (Test-Path "$folder/EnhancedTrucks-assets")) { throw 'Failed install left resources' }
         Invoke-PlayerButton 'Install'

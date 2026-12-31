@@ -43,7 +43,12 @@ function Assert-TruckPath([string]$Path) {
 }
 function Get-TruckLog {
     Assert-TruckPath $logPath
-    $text = [IO.File]::ReadAllText($logPath)
+    # VISE keeps the log open for writing while the game is running.
+    $stream = [IO.File]::Open($logPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try {
+        $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $true)
+        try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
+    } finally { $stream.Dispose() }
     $last = $text.LastIndexOf('vise_core bootstrap started')
     if ($last -lt 0) { throw 'No VISE session log.' }
     $boot = $text.Substring($last)
