@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 COMMON = {
     "README.md", "README.zh-CN.md", "THIRD_PARTY.md", "LICENSE", "VERSION", "CHANGELOG.md",
     "installer/Install.ps1", "installer/Warning.ps1", "docs/brand/enhanced-trucks.svg",
-    "docs/images/car-on-ramp.jpg",
+    "docs/images/car-on-ramp.jpg", "docs/images/carriers-at-sunset.jpg", "docs/images/d7700-basket.jpg",
     "installer/Session.ps1", "setup/easy.py", "setup/look.py", "setup/setup.py",
     "docs/brand/install.svg", "docs/brand/controls.svg", "docs/brand/uninstall.svg",
     "docs/brand/install-zh.svg", "docs/brand/controls-zh.svg", "docs/brand/uninstall-zh.svg",

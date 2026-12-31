@@ -1,10 +1,13 @@
 <p align="center"><a href="README.md">English</a>　/　<b>简体中文</b></p>
 
-<p align="center"><img src="docs/brand/enhanced-trucks.svg" width="100%" alt="Enhanced Trucks"></p>
+<p align="center">
+  <img src="docs/brand/enhanced-trucks.svg" width="100%" alt="Enhanced Trucks · GTA VI 故事模式"><br>
+  <a href="docs/images/carriers-at-sunset.jpg"><img src="docs/images/carriers-at-sunset.jpg" width="100%" alt="夕阳下，两辆板车在铁道旁放下货板，一辆厢式货车停在后方的滑板上"></a>
+</p>
 
 <p align="center">
-  <b>GTA VI 故事模式</b><br>
-  用班森把挖掘机送到工地，或和同伴一起坐上 D7700 的吊篮，升到屋顶之上。
+  用车尾的操纵杆收放载车板，装卸和运送车辆。<br>
+  一个人站在 D7700 的吊篮里就能操控吊臂，不用坐进驾驶室。
 </p>
 
 <p align="center">
@@ -13,20 +16,15 @@
   <a href="#controls"><img src="docs/brand/controls-zh.svg" width="29%" alt="怎么玩"></a>
 </p>
 
-<p align="center">
-  <a href="docs/images/car-on-ramp.jpg"><img src="docs/images/car-on-ramp.jpg" width="100%" alt="一辆深绿色 SUV 驶上倾斜的载车板，车头连着绞盘钢缆"></a><br>
-  <sub>轿车和 SUV 用挂钩、绑带固定。换成履带车，对正停稳就能锁住。</sub>
-</p>
-
 <a name="install"></a>
 
 ## 下载与安装
 
-需要 64 位 Windows、GTA VI 1.0.2.1 和 [VISE](https://github.com/letilav0/VISE/releases)。
+需要 64 位 Windows、GTA VI 1.0.2.1 和 [VISE](https://github.com/letilav0/VISE/releases)。首次安装可能需要联网。
 
-1. **[下载 Windows 玩家包](https://github.com/GrandBirdWatch/enhanced-trucks/releases)**。在附件里选文件名以 `-Windows-x64.zip` 结尾的压缩包。
+1. **[下载 Windows 玩家包](https://github.com/GrandBirdWatch/enhanced-trucks/releases/latest)**，在附件里选以 `-Windows-x64.zip` 结尾的文件。
 2. 右键选择「全部解压」，放在游戏和启动器目录之外。保留这个文件夹，方便以后[卸载](#uninstall)。
-3. 双击 **Install.bat**，看到 **DONE** 就装好了。若列出多个启动器，选平时用的那个。
+3. 双击 **Install.bat**。若列出多个启动器，选平时用的那个。看到 **DONE** 就装好了。
 
 **升级**　解压新包，双击里面的 **Install.bat**。
 
@@ -38,24 +36,27 @@
 | Tequila 原生 PC 版、LMB | 1.1.0 |
 | VODKA、VODKA Continued | 0.8.0 |
 
-首次安装可能需要联网下载工具。
-
 </details>
 
 <a name="controls"></a>
 
-## 第一趟运输
+## 板车装卸
 
-找一辆带载车板的 **’97 班森** 或 **MB2-10**。看车尾两侧，有操作杆就能在车外放板。
+<a href="docs/images/car-on-ramp.jpg"><img src="docs/images/car-on-ramp.jpg" width="100%" alt="深绿色 SUV 停在倾斜的载车板上，车头连着绞盘钢缆"></a>
 
-1. **放板**　给车尾留出空间，走到操作杆旁，按住画面提示的按键，等坡道落地。
-2. **装车**　从正后方把车开上货板，居中停稳。确认车辆已固定，再收板出发。
-3. **卸车**　到站后停稳放板，坐进板上那辆车的驾驶座，按「脱钩」提示解锁，慢慢倒下坡道。
+使用带载车板的 **’97 班森** 或 **MB2-10**。
 
+1. **放板**　停稳板车，走到车尾任一侧的操纵杆旁，按住提示键放下载车板。
+2. **装车**　把车开上载车板，居中停稳。确认固定后收板。
+3. **卸车**　停车放板，坐进板上的车，按提示脱钩后慢慢倒下来。
 
-## 坐进 D7700 的吊篮
+<a name="basket"></a>
 
-把高空作业车停稳，空出驾驶座，站进吊篮。靠近吊臂与吊篮相连的转轴，按住交互键接管。剧情同伴也可以一起上来。
+## 吊篮操控
+
+<a href="docs/images/d7700-basket.jpg"><img src="docs/images/d7700-basket.jpg" width="100%" alt="角色站在 D7700 吊篮里，吊臂转轴旁出现长按 F 接管的提示"></a>
+
+停稳 **D7700**，空出驾驶座。站进吊篮，靠近转轴，按提示长按交互键。
 
 | 动作 | 默认操作 |
 | --- | --- |

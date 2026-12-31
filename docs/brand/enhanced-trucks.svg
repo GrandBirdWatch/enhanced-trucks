@@ -1,19 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="330" viewBox="0 0 1200 330" role="img" aria-labelledby="title">
-<title id="title">Enhanced Trucks</title>
-<defs><pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M28 0H0v28" fill="none" stroke="#37424c" stroke-width="1"/></pattern></defs>
-<rect width="1200" height="330" rx="22" fill="#151c22"/>
-<path d="M720 0h458a22 22 0 0 1 22 22v286a22 22 0 0 1-22 22H720Z" fill="url(#grid)"/>
-<path d="M70 75h78" stroke="#f7b547" stroke-width="6" stroke-linecap="round"/>
-<text x="70" y="146" fill="#fff6e6" font-family="Arial,sans-serif" font-size="61" font-weight="800">ENHANCED</text>
-<text x="66" y="235" fill="#f7b547" font-family="Arial,sans-serif" font-size="96" font-weight="800">TRUCKS</text>
-<g fill="none" stroke="#e3e9eb" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
-<path d="M799 239h-31v-39h50v-61h65l40 40h43v60h-28m-54 0h-31m113 0h88"/>
-<path d="M834 152h43l26 27h-69z"/>
-<circle cx="827" cy="241" r="23"/><circle cx="911" cy="241" r="23"/>
-</g>
-<g fill="none" stroke="#f7b547" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
-<path d="M970 201h86l70 43m-152-47 18-66 76-68 38 33m-21 1h43l-3 25h-38z"/>
-<circle cx="992" cy="131" r="7"/><circle cx="1068" cy="63" r="7"/>
-</g>
-<path d="M749 268h405" stroke="#7c8a94" stroke-width="2" stroke-dasharray="6 8"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="122" viewBox="0 0 1200 122" role="img" aria-labelledby="title">
+  <title id="title">Enhanced Trucks · GTA VI Story Mode</title>
+  <path fill="#181d20" d="M0 0H1200V122H0Z"/>
+  <g transform="translate(48 29) skewX(-10)" fill-rule="evenodd">
+    <g fill="#fff6e5">
+      <path d="M0 0H46V14H17V25H42V38H17V50H46V64H0Z"/>
+      <path transform="translate(52)" d="M0 64V0H16L35 34V0H51V64H35L16 30V64Z"/>
+      <path transform="translate(110)" d="M0 0H17V24H34V0H51V64H34V39H17V64H0Z"/>
+      <path transform="translate(165)" d="M0 64L15 0H43L58 64H40L38 53H20L18 64ZM23 40H35L29 12Z"/>
+      <path transform="translate(227)" d="M0 64V0H16L35 34V0H51V64H35L16 30V64Z"/>
+      <path transform="translate(285)" d="M10 0H42L52 10V24H35V14H17V50H35V40H52V54L42 64H10L0 54V10Z"/>
+      <path transform="translate(344)" d="M0 0H46V14H17V25H42V38H17V50H46V64H0Z"/>
+      <path transform="translate(396)" d="M0 0H41L52 11V53L41 64H0ZM17 14V50H32L35 47V17L32 14Z"/>
+    </g>
+    <g fill="#ffb539">
+      <path transform="translate(475)" d="M0 0H52V15H35V64H17V15H0Z"/>
+      <path transform="translate(532)" d="M0 0H43L52 9V32L44 40L55 64H36L27 43H17V64H0ZM17 14V29H33L35 27V16L33 14Z"/>
+      <path transform="translate(593)" d="M0 0H17V50H35V0H52V54L42 64H10L0 54Z"/>
+      <path transform="translate(652)" d="M10 0H42L52 10V24H35V14H17V50H35V40H52V54L42 64H10L0 54V10Z"/>
+      <path transform="translate(711)" d="M0 0H17V25L35 0H55L33 30L56 64H35L17 37V64H0Z"/>
+      <path transform="translate(771)" d="M10 0H42L52 10V21H35V14H17V24L43 28L52 37V54L42 64H10L0 54V43H17V50H35V40L9 36L0 27V10Z"/>
+    </g>
+  </g>
+  <path stroke="#596062" stroke-width="2" d="M911 30L900 92"/>
+  <g font-family="Arial,Helvetica,sans-serif" font-weight="bold">
+    <text x="944" y="58" font-size="33" letter-spacing="2" fill="#fff6e5">GTA VI</text>
+    <text x="945" y="88" font-size="19" letter-spacing="3" fill="#ffb539">STORY MODE</text>
+  </g>
+  <path fill="#ffb539" d="M1152 0H1170L1148 122H1130ZM1182 0H1200L1178 122H1160Z"/>
 </svg>
