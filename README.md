@@ -1,51 +1,74 @@
-![Enhanced Trucks — a carrier ramp and articulated boom](docs/brand/enhanced-trucks.svg)
+<p align="center"><b>English</b>　/　<a href="README.zh-CN.md">简体中文</a></p>
 
-# Enhanced Trucks · 0.9.63
+<p align="center"><img src="docs/brand/enhanced-trucks.svg" width="100%" alt="Enhanced Trucks"></p>
 
-[简体中文](README.zh-CN.md) · [Download](https://github.com/GrandBirdWatch/enhanced-trucks/releases/latest) · [Release notes](docs/releases/v0.9.63.md) · [Build from source](docs/DEVELOPMENT.md)
+<p align="center">
+  <b>GTA VI Story Mode</b><br>
+  Haul an excavator to the job site in a Benson, or take a friend above the rooftops in a D7700 basket.
+</p>
 
-Enhanced Trucks adds two ways to put commercial vehicles to work in GTA VI Story Mode. Haul vehicles on a flatbed or use a cherry picker to reach elevated spots.
+<p align="center">
+  <a href="#install"><img src="docs/brand/install.svg" width="29%" alt="Download and install"></a>
+  &nbsp;
+  <a href="#controls"><img src="docs/brand/controls.svg" width="29%" alt="How to play"></a>
+</p>
 
-[Flatbed hauling](#flatbed-hauling) · [Cherry picker](#cherry-picker) · [Install](#install)
+<p align="center">
+  <a href="docs/images/car-on-ramp.jpg"><img src="docs/images/car-on-ramp.jpg" width="100%" alt="A dark green SUV on a tilted flatbed with the winch cable attached to its front bumper"></a><br>
+  <sub>Cars and SUVs use the hook and straps. Tracked vehicles lock in place when centered on the bed.</sub>
+</p>
 
-## Flatbed hauling
+<a name="install"></a>
 
-<a href="docs/images/car-on-ramp.jpg"><img src="docs/images/car-on-ramp.jpg" width="680" alt="A dark green SUV secured to a tilted carrier bed by the front winch"></a>
+## Download and install
 
-Drive a compatible carrier, such as a ’97 Benson or MB2-10 with a carrier bed, and haul cars or even tracked vehicles. Use the factory sliding bed or deploy an external steel ramp. Wheeled vehicles use the game's hook and straps. Supported tracked vehicles lock onto the bed once aligned and stopped. Both the sliding bed and the steel ramp play a reversing beep from the game while moving. Their prompts name the equipment and follow the game language and input bindings.
+You’ll need 64-bit Windows, GTA VI 1.0.2.1 and [VISE](https://github.com/letilav0/VISE/releases).
 
-1. **Deploy.** Park on clear ground and hold the native prompt beside the rear controls. Wait until the bed or ramp stops moving.
-2. **Load and haul.** Drive the cargo vehicle up from the rear and stop near the middle of the bed. Once it's secured, stow the bed or ramp before driving off.
-3. **Unload.** Park and deploy the bed or ramp again. Get into the loaded vehicle's driver's seat, use the native release prompt and drive down slowly.
+1. **[Get the Windows player ZIP](https://github.com/GrandBirdWatch/enhanced-trucks/releases)**. Under Assets, choose the file ending in `-Windows-x64.zip`.
+2. Right-click the ZIP and choose **Extract All**. Pick a folder outside the game and launcher folders. Keep it for [uninstalling](#uninstall).
+3. Double-click **Install.bat**. If you see several launchers, pick the one you use. When you see **DONE**, you’re ready to play.
 
-See [compatible carrier beds](docs/GAMEPLAY.zh-CN.md#兼容车型和货板).
+**Updating?** Extract the new ZIP and double-click **Install.bat** inside.
 
-## Cherry picker
+<details>
+<summary>Supported launchers and VISE versions</summary>
 
-The D7700 with the standard articulated boom doubles as a mobile work platform. Operate the boom from the cab, or climb into the basket and take control from up there.
+| Launcher | Minimum VISE version |
+| --- | --- |
+| Tequila Native PC, LMB | 1.1.0 |
+| VODKA, VODKA Continued | 0.8.0 |
 
-- **From the cab.** Use the game's articulated-arm mode. Hold **X / □** and move the left stick up or down to move the upper arm independently.
-- **From the basket.** Park and leave the driver's seat empty. Stand in the basket and hold **Y / △ / F** at the hinge prompt. Move the left stick up or down to raise or lower the arms. Hold **X / □** to move only the upper arm, or hold the handbrake and move the stick left or right to rotate the base. Tap the interaction button to exit.
-- **Staying in the basket.** A story partner standing inside automatically stays put. If the player stays down for five seconds, the plugin moves them to the center and restores their standing posture.
+The first install may need internet access to download tools.
 
-An [optional wider basket](docs/GAMEPLAY.zh-CN.md#d7700-标准吊篮加宽可选) can be generated from your local game files.
+</details>
 
-## Install
+<a name="controls"></a>
 
-**Compatibility** · GTA VI 1.0.2.1 Story Mode · Windows x64 · [VODKA](https://github.com/skuza-oss/vodka) · [VISE Windows Runner 0.8.0+](https://github.com/letilav0/VISE/releases)
+## Your first haul
 
-**Public v0.9.63** · The [Windows ZIP](https://github.com/GrandBirdWatch/enhanced-trucks/releases/download/v0.9.63/EnhancedTrucks-0.9.63-Windows-x64.zip) and source ZIP for this release support VODKA only. For a first install, extract **EnhancedTrucks-0.9.63-Windows-x64.zip** outside the game and runner folders. Run **Install Enhanced Trucks.cmd** and select the folder containing `vodka.exe`.
+Find a **’97 Benson** or **MB2-10** with a carrier bed. Look for the levers on either side of the rear of the bed.
 
-**Current source build** · This checkout also targets native LMB 0.9.1 with VISE 1.1.0. Follow the [build instructions](docs/DEVELOPMENT.md) and run `.\installer\Install.ps1` from the repository root. For LMB, select the folder containing `larp.exe`, one level above `bin`.
+1. **Lower the ramp.** Leave room behind the truck. Walk to the rear lever and hold the button shown on screen until the ramp touches the ground.
+2. **Load up.** Drive straight up the ramp and stop in the center of the bed. Once the car is secure, stow the ramp and drive away.
+3. **Unload.** Park and lower the ramp. Get into the driver’s seat of the car on the bed, follow the unhook prompt and back down slowly.
 
-For updates with the current installer, unload vehicles, stow the ramps and leave the basket first. The installer checks for an active VISE plugin watcher before replacing an existing ASI. If the check fails, it keeps the existing file. The public v0.9.63 installer lacks this check.
+Line up an **HVY Dozer, B3000 excavator or Rhino tank** on the bed. Stop in the center for about a second and the tracks lock into place.
 
-Setup reuses a verified reversing beep or creates `ramp-warning.wav` from your local game archive. If asked, select the folder containing `audio.rpf`. Setup downloads and verifies vicerpf and FFmpeg if needed. Copying just the ASI skips the sound.
+## Ride the D7700 basket
 
-Check the current session in `vise.log` for `Enhanced Trucks 0.9.63 ready` and `local reversing beep available`. Stand near the truck and check that the beep stops as soon as the bed finishes moving.
+Park the cherry picker and leave the driver’s seat empty. Step into the basket and hold the interaction button near the hinge where the boom meets the basket. Your story partner can ride along.
 
-## Source and license
+| Action | Default controls |
+| --- | --- |
+| Take control / exit | Hold / tap <kbd>△</kbd>, <kbd>Y</kbd> or <kbd>F</kbd> |
+| Raise or lower | Move the left stick up or down |
+| Move the upper arm only | Hold <kbd>□</kbd> or <kbd>X</kbd> and move the left stick up or down |
+| Rotate the base | Hold the handbrake and move the left stick left or right |
 
-For **EnhancedTrucks-0.9.63-source.zip**, follow the [build instructions](docs/DEVELOPMENT.md). Custom menus and prompts cover the 13 game text languages. Button icons follow the game's input settings.
+**Mod settings**　<kbd>F4</kbd> → Extensions & Custom Menus → Enhanced Trucks
 
-Unofficial single-player mod. Project code uses [GPL-3.0-only](LICENSE). See [third-party notices](THIRD_PARTY.md) for tools and local game resources.
+<a name="uninstall"></a>
+
+## Uninstall
+
+Finish any deliveries, unload the truck, stow the ramp and leave the basket. Double-click **Uninstall.bat** in the extracted folder and wait for **DONE**. Your settings are kept.

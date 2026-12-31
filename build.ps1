@@ -44,6 +44,8 @@ try {
     & $Zig @pluginFlags -O2 -shared @sources -luser32 -lxinput1_4 -s -o build\EnhancedTrucks.dll
     if ($LASTEXITCODE) { throw 'Enhanced Trucks plugin compilation failed' }
     Copy-Item -LiteralPath build\EnhancedTrucks.dll -Destination build\EnhancedTrucks.asi -Force
+    & $Zig @flags -Os -shared installer\Deactivate.cpp -s -o build\Deactivate.dll
+    if ($LASTEXITCODE) { throw 'Uninstall helper compilation failed' }
     Get-FileHash -LiteralPath build\EnhancedTrucks.asi
 } finally {
     Pop-Location

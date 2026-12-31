@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.65
+
+- Added Tequila Native PC and LMB support. Fixed the ramp warning sound path on Tequila.
+- Unified Windows installation, upgrades and removal across launchers. Setup recognizes the public 0.9.63 plugin under either supported filename and saves a verified backup.
+- Removed the F10 vehicle spawn shortcut. Existing MB2-10 flatbeds retain their loading controls.
+
 ## 0.9.63
 
 - Plays the same local reversing beep for both ramp types. Setup verifies the sound before switching plugins.

@@ -1,51 +1,73 @@
-![Enhanced Trucks 商用车模组](docs/brand/enhanced-trucks.svg)
+<p align="center"><a href="README.md">English</a>　/　<b>简体中文</b></p>
 
-# Enhanced Trucks · 0.9.63
+<p align="center"><img src="docs/brand/enhanced-trucks.svg" width="100%" alt="Enhanced Trucks"></p>
 
-[English](README.md) · [下载](https://github.com/GrandBirdWatch/enhanced-trucks/releases/latest) · [本版说明](docs/releases/v0.9.63.md) · [详细玩法](docs/GAMEPLAY.zh-CN.md) · [构建与打包](docs/DEVELOPMENT.md)
+<p align="center">
+  <b>GTA VI 故事模式</b><br>
+  用班森把挖掘机送到工地，或和同伴一起坐上 D7700 的吊篮，升到屋顶之上。
+</p>
 
-Enhanced Trucks 给 GTA VI 故事模式里的商用车带来两类玩法。开货运板车装载并运送车辆，或者用高空作业车把吊篮升到高处。
+<p align="center">
+  <a href="#install"><img src="docs/brand/install-zh.svg" width="29%" alt="下载与安装"></a>
+  &nbsp;
+  <a href="#controls"><img src="docs/brand/controls-zh.svg" width="29%" alt="怎么玩"></a>
+</p>
 
-[货运板车](#货运板车) · [高空作业车](#高空作业车-cherry-picker) · [安装](#安装)
+<p align="center">
+  <a href="docs/images/car-on-ramp.jpg"><img src="docs/images/car-on-ramp.jpg" width="100%" alt="一辆深绿色 SUV 驶上倾斜的载车板，车头连着绞盘钢缆"></a><br>
+  <sub>轿车和 SUV 用挂钩、绑带固定。换成履带车，对正停稳就能锁住。</sub>
+</p>
 
-## 货运板车
+<a name="install"></a>
 
-<a href="docs/images/car-on-ramp.jpg"><img src="docs/images/car-on-ramp.jpg" width="680" alt="一辆深绿色 SUV 停在倾斜的载车板上，车头连接着绞盘钢缆"></a>
+## 下载与安装
 
-给 ’97 班森、MB2-10 等兼容卡车装上载车货板，就能把小车甚至履带车运走。可使用原厂滑板或外接钢板坡道。轮式车辆沿用游戏的挂钩和绑带，支持的履带车对正停稳后会固定在货板上。滑动载车板和外接钢板坡道放下、收回时都会播放游戏里的倒车蜂鸣声。两处提示分别写明操作对象，文字和按键图标跟随游戏设置。
+需要 64 位 Windows、GTA VI 1.0.2.1 和 [VISE](https://github.com/letilav0/VISE/releases)。
 
-1. **放板**。找块空地停稳，长按车尾操作杆旁的原生提示，等滑板或坡道完全展开。
-2. **装车并运走**。从车尾把待运车辆开上货板，在中间对正停稳。确认固定后收板，再开货车上路。
-3. **卸车**。停车并再次放板，坐进板上车辆的驾驶位，按游戏提示解钩，慢慢驶下坡道。
+1. **[下载 Windows 玩家包](https://github.com/GrandBirdWatch/enhanced-trucks/releases)**。在附件里选文件名以 `-Windows-x64.zip` 结尾的压缩包。
+2. 右键选择「全部解压」，放在游戏和启动器目录之外。保留这个文件夹，方便以后[卸载](#uninstall)。
+3. 双击 **Install.bat**，看到 **DONE** 就装好了。若列出多个启动器，选平时用的那个。
 
-查看[兼容车型和货板](docs/GAMEPLAY.zh-CN.md#兼容车型和货板)。
+**升级**　解压新包，双击里面的 **Install.bat**。
 
-## 高空作业车（Cherry Picker）
+<details>
+<summary>支持的启动器和 VISE 版本</summary>
 
-装有标准关节吊臂的 D7700 可以当作移动高空作业平台。你可以在驾驶室内控制吊臂，也可以站在吊篮里操作。
+| 启动器 | VISE 最低版本 |
+| --- | --- |
+| Tequila 原生 PC 版、LMB | 1.1.0 |
+| VODKA、VODKA Continued | 0.8.0 |
 
-- **驾驶室操控**。进入游戏原生关节臂模式，按住 **□ / X** 并上下推左摇杆，可单独控制上臂。
-- **吊篮操控**。停稳并空出驾驶座，站进吊篮，在转轴提示处长按 **△ / Y / F** 接管。左摇杆上下控制升降，按住 **□ / X** 可单独控制上臂，按住手刹再左右推可旋转底座。短按同一个交互键退出。
-- **吊篮内待命**。剧情伙伴站进吊篮后会自动留在原地。玩家倒地满五秒后，插件会把角色移到吊篮中央并恢复站立。
+首次安装可能需要联网下载工具。
 
-还可以用本地游戏文件生成[可选的加宽吊篮](docs/GAMEPLAY.zh-CN.md#d7700-标准吊篮加宽可选)。
+</details>
 
-## 安装
+<a name="controls"></a>
 
-**适配环境** · GTA VI 1.0.2.1 故事模式 · Windows x64 · [VODKA](https://github.com/skuza-oss/vodka) · [VISE Windows Runner 0.8.0+](https://github.com/letilav0/VISE/releases)
+## 第一趟运输
 
-**公开版 v0.9.63** 的玩家包和源码包仅支持 VODKA。首次安装时，将 **[EnhancedTrucks-0.9.63-Windows-x64.zip](https://github.com/GrandBirdWatch/enhanced-trucks/releases/download/v0.9.63/EnhancedTrucks-0.9.63-Windows-x64.zip)** 完整解压到游戏和加载器目录之外。双击 **Install Enhanced Trucks.cmd**，选择含 `vodka.exe` 的目录。
+找一辆带载车板的 **’97 班森** 或 **MB2-10**。看车尾两侧，有操作杆就能在车外放板。
 
-**当前仓库源码** 另适配原生 LMB 0.9.1 和 VISE 1.1.0。按[开发说明](docs/DEVELOPMENT.md)构建后，在仓库根目录运行 `.\installer\Install.ps1`。使用 LMB 时，选择含 `larp.exe` 的根目录，即 `bin` 的上一级。
+1. **放板**　给车尾留出空间，走到操作杆旁，按住画面提示的按键，等坡道落地。
+2. **装车**　从正后方把车开上货板，居中停稳。确认车辆已固定，再收板出发。
+3. **卸车**　到站后停稳放板，坐进板上那辆车的驾驶座，按「脱钩」提示解锁，慢慢倒下坡道。
 
-使用当前安装器升级前，先卸车、收板、离开吊篮。安装器在替换已有 ASI 前会检查当前 VISE 会话的单插件监视器。检查未通过时保留旧版。公开版 v0.9.63 的安装器没有这项检查。
 
-安装器会复用已验证的倒车蜂鸣声，或从本机游戏档案只读提取并生成 `ramp-warning.wav`。若出现提示，请选择含 `audio.rpf` 的目录。安装器会按需下载并校验 vicerpf 和 FFmpeg。单独复制 ASI 会漏掉警示音。
+## 坐进 D7700 的吊篮
 
-在 `vise.log` 的本次会话记录中核对 `Enhanced Trucks 0.9.63 ready` 和 `local reversing beep available`。站在车旁放板，确认收放到位时蜂鸣声停止。
+把高空作业车停稳，空出驾驶座，站进吊篮。靠近吊臂与吊篮相连的转轴，按住交互键接管。剧情同伴也可以一起上来。
 
-## 源码与许可
+| 动作 | 默认操作 |
+| --- | --- |
+| 接管 / 退出 | 长按 / 短按 <kbd>△</kbd>、<kbd>Y</kbd> 或 <kbd>F</kbd> |
+| 升降 | 上下推左摇杆 |
+| 单独调节上臂 | 按住 <kbd>□</kbd> 或 <kbd>X</kbd>，上下推左摇杆 |
+| 旋转底座 | 按住手刹，左右推左摇杆 |
 
-源码包为 **EnhancedTrucks-0.9.63-source.zip**。构建步骤见[开发说明](docs/DEVELOPMENT.md)。自定义菜单和提示支持游戏的 13 种文字语言，按键图标沿用游戏设置。
+**模组设置**　<kbd>F4</kbd> → 扩展与自定义菜单 → Enhanced Trucks
 
-本项目为非官方单机模组，项目代码采用 [GPL-3.0-only](LICENSE)。游戏资源及依赖的权利归属见[第三方说明](THIRD_PARTY.md)。
+<a name="uninstall"></a>
+
+## 卸载
+
+先结束运输任务、卸货、收板并离开吊篮。双击解压文件夹里的 **Uninstall.bat**，看到 **DONE** 即可。个人设置会保留。

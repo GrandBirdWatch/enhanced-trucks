@@ -502,7 +502,7 @@ struct DeckPreview {
             recheck = 0;
         if (!support.update(load, truck, parts[0].rest.p, dt, contact.tilt, progress, spec)) {
             logLine(support.sheet.valid() ? "Benson: could not position bed collision. Check the truck and ground."
-                                       : "Benson: support sheet creation failed. See MuleRamp steel in vise.log.");
+                                       : "Benson: support sheet creation failed. See Enhanced Trucks steel in vise.log.");
             return stop(load);
         }
         if (!publish()) {

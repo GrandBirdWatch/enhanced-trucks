@@ -71,61 +71,7 @@ static const unsigned char *lightCaller;
 
 // A local copy of the game's reversing beep can be used when the truck's
 // own audio profile silently drops the reversing event.
-namespace localBeep {
-using PlayFile = BOOL (WINAPI *)(LPCWSTR, HMODULE, DWORD);
-static HMODULE module{};
-static PlayFile playFile{};
-static wchar_t path[MAX_PATH]{};
-static std::atomic<bool> available{};
-static bool playing{};
-
-static void load() {
-    const DWORD len = GetModuleFileNameW(nullptr, path, MAX_PATH);
-    auto *slash = len && len < MAX_PATH ? wcsrchr(path, L'\\') : nullptr;
-    if (!slash || wcscpy_s(slash + 1, MAX_PATH - (slash + 1 - path),
-                           L"plugins\\EnhancedTrucks-assets\\warning-v1\\ramp-warning.wav") != 0)
-        return;
-    const DWORD attributes = GetFileAttributesW(path);
-    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY)) {
-        logLine("Enhanced Trucks warning: missing ramp-warning.wav. Run the installer. Using vehicle audio.");
-        return;
-    }
-    module = LoadLibraryExW(L"winmm.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (module)
-        playFile = reinterpret_cast<PlayFile>((void *)GetProcAddress(module,"PlaySoundW"));
-    available.store(playFile != nullptr, std::memory_order_release);
-    if (playFile)
-        logLine("Enhanced Trucks warning: local reversing beep available.");
-}
-
-static void tick(bool moving) {
-    if (!playFile || moving == playing)
-        return;
-    if (!moving) {
-        playFile(nullptr,nullptr,0);
-        playing = false;
-        return;
-    }
-    constexpr DWORD asyncLoopFile = 0x00020000 | 0x0008 | 0x0002 | 0x0001; // filename, loop, no default, async
-    playing = playFile(path,nullptr,asyncLoopFile) != 0;
-    if (playing) {
-        logLine("Enhanced Trucks warning: local reversing beep started.");
-    } else {
-        playFile = nullptr;
-        available.store(false, std::memory_order_release);
-        logLine("Enhanced Trucks warning: local beep failed to start; using vehicle audio.");
-    }
-}
-
-static void unload() {
-    tick(false);
-    available.store(false, std::memory_order_release);
-    playFile = nullptr;
-    if (module)
-        FreeLibrary(module);
-    module = nullptr;
-}
-} // namespace localBeep
+#include "RampAudio.inc"
 
 static void update(unsigned char *engine) {
     if (!localBeep::available.load(std::memory_order_acquire) &&

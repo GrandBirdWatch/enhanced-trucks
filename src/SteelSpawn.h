@@ -65,8 +65,9 @@ inline bool init() {
     runtime = {base, game::image.image_size, slot, reinterpret_cast<HolderFn>(base + pinRva),
                reinterpret_cast<HolderFn>(base + releaseRva)};
     char msg[96];
-    snprintf(msg, sizeof msg, "MuleRamp steel: %s TLS slot %d (PE index %u).",
-             shifted ? "Vodka" : "LMB native", slot, index);
+    snprintf(msg, sizeof msg, "Enhanced Trucks steel: %s TLS slot %d (PE index %u).",
+             game::image.image_size == 0x0B073000u ? (shifted ? "Tequila PC shifted" : "Tequila PC") :
+             (shifted ? "Vodka" : "LMB native"), slot, index);
     logLine(msg);
     return true;
 }
@@ -191,7 +192,7 @@ inline void drain(Task &pending = steelSpawn::pending) {
 
 inline bool spawnObject(uint64_t model, Vector3 pos, Entity *out,
                         steelSpawn::Task &pending = steelSpawn::pending,
-                        const char *success = "MuleRamp steel: received sheet from create task.") {
+                        const char *success = "Enhanced Trucks steel: received sheet from create task.") {
     using namespace steelSpawn;
     *out = {};
     if (pending.owner || runtime.slot < 0 || !model || !std::isfinite(pos.x) ||

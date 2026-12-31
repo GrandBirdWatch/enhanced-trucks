@@ -1,19 +1,21 @@
-Enhanced Trucks 0.9.63 · Windows x64 · GTA VI 1.0.2.1 Story Mode · VODKA with VISE 0.8.0+ or native LMB 0.9.1 with VISE 1.1.0+
+Enhanced Trucks
 
-Extract the entire ZIP outside the game and runner directories.
-Run Install Enhanced Trucks.cmd. Select the folder containing vodka.exe or native larp.exe. Select the LMB root above bin.
-If asked, enter the game folder with audio.rpf. The game is read-only.
-Setup reuses the verified beep or prepares it with vicerpf and FFmpeg.
-First use may download these tools. The ASI alone lacks the audio file.
-Confirm backup on upgrade. Keep only one plugin path, including legacy MuleRamp.asi.
-Unload the truck, stow ramps and exit the basket before an update.
-An update requires the active VISE plugin watcher. Only the truck plugin changes.
-Check vise.log for Enhanced Trucks 0.9.63 ready and local reversing beep available.
+Windows x64 · GTA VI 1.0.2.1 · Tequila Native PC / LMB (VISE 1.1.0+) · VODKA / VODKA Continued (VISE 0.8.0+)
 
-安装时将完整压缩包解压到游戏和加载器目录之外。
-双击 Install Enhanced Trucks.cmd，输入含 vodka.exe 或原生 larp.exe 的 VISE 根目录。LMB 0.9.1 应选择 bin 上一级。
-若提示，请输入含 audio.rpf 的游戏目录。安装器只读取原版文件。
-安装器会复用校验通过的倒车声，或按需下载工具，从本机游戏生成音频。
-升级时确认备份并沿用原插件名。只复制 ASI 会漏掉警示音。
-更新前先卸车、收板、离开吊篮。安装器需确认当前会话已启用单插件监视。
-仅热切该插件，在本批次 vise.log 核对新版本和音频日志。
+安装与升级
+完整解压到游戏和启动器目录之外，双击 Install.bat，等待 DONE。
+首次安装可能需要联网。若列出多个启动器，选平时用的那个。
+模组设置在 F4 → 扩展与自定义菜单 → Enhanced Trucks。
+
+卸载
+先结束运输任务、卸货、收板并离开吊篮。
+双击 Uninstall.bat，等待 DONE。个人设置会保留。
+
+Install or update
+Extract the ZIP outside the game and launcher folders. Double-click Install.bat and wait for DONE.
+The first install may need internet access. If several launchers appear, choose the one you use.
+Find settings under F4 → Extensions & Custom Menus → Enhanced Trucks.
+
+Uninstall
+Finish any deliveries, unload the truck, stow the ramp and leave the basket.
+Double-click Uninstall.bat and wait for DONE. Your settings are kept.

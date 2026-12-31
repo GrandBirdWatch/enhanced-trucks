@@ -40,3 +40,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Player setup
+
+The batch launchers and Python setup files are adapted with the author's permission from [Leonida Outfitters](https://github.com/SirReborn/leonida-outfitters/tree/597b7e9f407794fe20122b2c9b797ff09f474658) by SirReborn, copyright 2026. The original project has [separate terms](https://github.com/SirReborn/leonida-outfitters/blob/597b7e9f407794fe20122b2c9b797ff09f474658/TERMS.md). Enhanced Trucks uses its own VISE session checks, file manifest, plugin and resource preparation.
+
+The Windows player ZIP includes the unmodified [Python 3.12.10 embedded distribution](https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip). Its notices are in setup/python/LICENSE.txt.

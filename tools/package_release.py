@@ -9,6 +9,7 @@ import subprocess
 import sys
 import struct
 import tempfile
+import urllib.request
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,11 +17,15 @@ COMMON = {
     "README.md", "README.zh-CN.md", "THIRD_PARTY.md", "LICENSE", "VERSION", "CHANGELOG.md",
     "installer/Install.ps1", "installer/Warning.ps1", "docs/brand/enhanced-trucks.svg",
     "docs/images/car-on-ramp.jpg",
-    "docs/DEVELOPMENT.md", "docs/GAMEPLAY.zh-CN.md", "tools/d7700_basket.py",
+    "installer/Session.ps1", "setup/easy.py", "setup/look.py", "setup/setup.py",
+    "docs/brand/install.svg", "docs/brand/controls.svg", "docs/brand/uninstall.svg",
+    "docs/brand/install-zh.svg", "docs/brand/controls-zh.svg", "docs/brand/uninstall-zh.svg",
 }
 SOURCE = COMMON | {
+    "installer/Deactivate.cpp", "installer/Uninstall.bat",
+    "docs/DEVELOPMENT.md", "docs/GAMEPLAY.zh-CN.md", "tools/d7700_basket.py",
     ".gitattributes", ".gitignore", ".github/workflows/checks.yml", ".github/ISSUE_TEMPLATE/bug.yml",
-    "Setup.ps1", "build.ps1", "Release.ps1", "requirements.txt", "installer/Install Enhanced Trucks.cmd",
+    "Setup.ps1", "build.ps1", "Release.ps1", "requirements.txt", "installer/Install.bat",
     "docs/INSTALL.txt", "tools/Zig.ps1", "tools/Sdk.ps1", "tools/package_release.py", "tools/slot_ids.py",
     "tests/installer.ps1", "tests/offline.cpp", "tests/transport-switch.cpp", "tests/vise.cpp",
     "tests/test_catalog.py",
@@ -30,8 +35,8 @@ SOURCE = COMMON | {
     "src/BasketControl.inc", "src/BensonContact.inc", "src/BensonDock.inc",
     "src/BensonDraw.inc", "src/BensonLever.inc", "src/BensonMotion.inc",
     "src/BensonPins.inc", "src/BensonStraps.inc", "src/BensonSurface.inc",
-    "src/BensonWarning.inc", "src/CargoTracker.inc", "src/CarrierAccess.h",
-    "src/DebugMenu.inc", "src/EnhancedTrucks.cpp", "src/MBSpawn.inc",
+    "src/BensonWarning.inc", "src/RampAudio.inc", "src/CargoTracker.inc", "src/CarrierAccess.h",
+    "src/DebugMenu.inc", "src/EnhancedTrucks.cpp",
     "src/MuleSettings.h", "src/RampText.inc", "src/SlotIds.inc",
     "src/SteelSpawn.h", "src/TrackedCargo.inc",
     "transport/BuckMe.cpp", "transport/BuckMe.h", "transport/TransportDialogue.h",
@@ -53,6 +58,8 @@ def verify_plugin(data: bytes, version: str) -> None:
         raise ValueError("Expected a DLL")
     if f"Enhanced Trucks {version} ready".encode() not in data:
         raise ValueError("Plugin version does not match VERSION")
+    if b"MB2-10: stand on foot" in data or b"MB2-10: fitting carrier" in data:
+        raise ValueError("Unexpected truck spawn command in the player plugin")
 
 
 def git(*args):
@@ -112,13 +119,29 @@ def snapshot(draft):
     notes = f"docs/releases/v{version}.md"
     if notes not in files or not files[notes].startswith(f"# Enhanced Trucks v{version}\n".encode()):
         raise ValueError(f"Add release notes for {version}")
-    for name in ["README.md", "README.zh-CN.md", notes]:
-        if f"EnhancedTrucks-{version}-Windows-x64.zip".encode() not in files[name]:
-            raise ValueError(f"Update the download name in {name}")
-    launcher = "installer/Install Enhanced Trucks.cmd"
-    files[launcher] = files[launcher].replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    for action in ("Install", "Uninstall"):
+        button = f"{action}.bat"
+        for name in ("README.md", "README.zh-CN.md", "docs/INSTALL.txt"):
+            if button.encode() not in files[name]:
+                raise ValueError(f"Missing {button} in {name}")
+        launcher = "installer/" + button
+        files[launcher] = files[launcher].replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
     print(f"Building Enhanced Trucks {version} from {commit}", flush=True)
     return files, version, notes
+
+
+def embedded_python():
+    name = "python-3.12.10-embed-amd64.zip"
+    cached = ROOT / "build" / "deps" / name
+    if cached.is_file():
+        data = cached.read_bytes()
+    else:
+        with urllib.request.urlopen("https://www.python.org/ftp/python/3.12.10/" + name, timeout=90) as response:
+            data = response.read()
+    if digest(data) != "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3":
+        raise ValueError("Unexpected embedded Python archive")
+    with ZipFile(io.BytesIO(data)) as z:
+        return {"setup/python/" + filename: z.read(filename) for filename in z.namelist()}
 
 
 def build(zig, sdk, draft=False):
@@ -133,6 +156,16 @@ def build(zig, sdk, draft=False):
         out.mkdir()
         src = out / f"{base}-source.zip"
         player = out / f"{base}-Windows-x64.zip"
+        # A local build can include the matching Tequila migration binary and its sources.
+        # Never substitute the standalone ASI for an installed bundle with extra features.
+        migration = ROOT / "build/deps/TequilaUpgrade.bin"
+        include_migration = draft and migration.is_file()
+        if include_migration:
+            integrated = migration.read_bytes()
+            sources = migration.with_name("TequilaUpgrade-source.zip").read_bytes()
+            if digest(integrated) != "1067afe8030b47de92ef836e2897635eb11c7bbfbe992fdef9841835bbbb6ec9" or digest(sources) != "3fd1c320afbdfc538cc1de4b2d38d0b099a6bbe4e1d9c354b3bc9ab906abe97b":
+                raise ValueError("Unexpected migration payload")
+            files["build/deps/TequilaUpgrade-source.zip"] = sources
         archive(src, base + "-source", files)
         with ZipFile(src) as z:
             z.extractall(temp)
@@ -146,11 +179,21 @@ def build(zig, sdk, draft=False):
         warning = r"plugins\EnhancedTrucks-assets\warning-v1\ramp-warning.wav"
         if warning.encode("utf-16le") not in binary or warning[8:].encode() not in files["installer/Warning.ps1"]:
             raise ValueError("The plugin and installer must use the same warning path")
-        payload = {name: files[name] for name in COMMON | {notes}}
-        payload["Install Enhanced Trucks.cmd"] = files["installer/Install Enhanced Trucks.cmd"]
+        payload = {name: files[name] for name in COMMON - {"CHANGELOG.md"}}
+        for action in ("Install", "Uninstall"):
+            button = f"{action}.bat"
+            payload[button] = files["installer/" + button]
+        helper = (work / "build/Deactivate.dll").read_bytes()
+        if b"vise_plugin_init" not in helper or b"Enhanced Trucks inactive (no callbacks)." not in helper:
+            raise ValueError("Uninstall helper missing or invalid")
+        payload["installer/Deactivate.dll"] = helper
+        payload["installer/Deactivate.dll.sha256"] = (digest(helper) + "\n").encode()
         payload["plugins/EnhancedTrucks.asi"] = binary
         payload["plugins/EnhancedTrucks.asi.sha256"] = (digest(binary) + "\n").encode()
         payload["INSTALL.txt"] = files["docs/INSTALL.txt"]
+        if include_migration:
+            payload["installer/TequilaUpgrade.bin"] = integrated
+        payload.update(embedded_python())
         archive(player, base, payload)
         with ZipFile(player) as z:
             z.extractall(temp)

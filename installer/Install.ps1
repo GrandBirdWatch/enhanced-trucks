@@ -1,11 +1,9 @@
 #requires -Version 5.1
 [CmdletBinding()]
-param([string]$Runner, [string]$Game, [switch]$Update, [switch]$Check)
+param([string]$Runner, [string]$Game, [switch]$Update, [switch]$Check, [switch]$Uninstall)
 $ErrorActionPreference = 'Stop'
-function Get-TruckRunnerProcess([string]$Folder, [string]$Exe) {
-    Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($Exe)) -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -eq (Join-Path $Folder $Exe) }
-}
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+. "$PSScriptRoot/Session.ps1"
 . "$PSScriptRoot/Warning.ps1"
 function Get-TruckDigest([string]$Path) {
     $sha = [Security.Cryptography.SHA256]::Create()
@@ -13,26 +11,54 @@ function Get-TruckDigest([string]$Path) {
         return [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($Path))).Replace('-','')
     } finally { $sha.Dispose() }
 }
-if (!$Runner) { $Runner = (Read-Host 'External VISE folder containing vodka.exe or native LMB larp.exe').Trim().Trim('"') }
-if ([string]::IsNullOrWhiteSpace($Runner)) { throw 'Choose your VODKA or LMB folder.' }
+if ($Check -and $Uninstall) { throw 'Choose one operation.' }
+if (!$Runner) { $Runner = (Find-TruckSession '').Root }
 $root = (Get-Item -LiteralPath $Runner -ErrorAction Stop).FullName
 for ($d = Get-Item -LiteralPath $root; $d; $d = $d.Parent) {
+    # Downloads can contain a loose EXE alongside a separate launcher archive.
+    $exeHere = Test-Path -LiteralPath (Join-Path $d.FullName 'game_scarlett_master.exe')
     if (($d.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-        (Test-Path -LiteralPath (Join-Path $d.FullName 'game_scarlett_master.exe')) -or
+        ($exeHere -and ($d.FullName -eq $root -or
+            (Test-Path -LiteralPath (Join-Path $d.FullName 'common.rpf')) -or
+            (Test-Path -LiteralPath (Join-Path $d.FullName 'data.rpf')))) -or
         (Test-Path -LiteralPath (Join-Path $d.FullName 'audio.rpf'))) {
         throw 'Use an external runner outside the game directory and avoid links.'
     }
 }
-$vodka = Test-Path -LiteralPath (Join-Path $root 'vodka.exe') -PathType Leaf
-$native = Test-Path -LiteralPath (Join-Path $root 'larp.exe') -PathType Leaf
+$tequila = Test-Path -LiteralPath (Join-Path $root 'tequila.exe') -PathType Leaf
+if ($tequila -and (Split-Path -Leaf $root) -ieq 'native' -and
+    (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $root) 'tequila.exe') -PathType Leaf)) {
+    throw 'Choose the Tequila root above native.'
+}
+$candidates = @('vodka-continued.exe','vodka-continued-znver5.exe','vodka.exe','vodka-znver5.exe','larp.exe','larp-znver5.exe' |
+    Where-Object { Test-Path -LiteralPath (Join-Path $root $_) -PathType Leaf })
+if ($tequila) { $candidates += 'tequila.exe' }
 if ((Split-Path -Leaf $root) -ieq 'bin' -and
-    (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $root) 'larp.exe') -PathType Leaf)) {
+    ((Test-Path -LiteralPath (Join-Path (Split-Path -Parent $root) 'larp.exe') -PathType Leaf) -or
+     (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $root) 'larp-znver5.exe') -PathType Leaf))) {
     throw 'LMB uses the root larp.exe. Select its folder, not the stale bin folder.'
 }
-if (!$vodka -and !$native) { throw "Missing vodka.exe or larp.exe in $root" }
-if ($vodka -and $native) { throw "Ambiguous runner folder containing both executables: $root" }
+if (!$candidates.Count) { throw 'No supported launcher found.' }
+if ($candidates.Count -gt 1 -and (Test-TruckRunning $root)) {
+    $active = Find-TruckSession $root
+    $launcher = Split-Path -Leaf $active.Path
+    if ($launcher -notin $candidates) { throw 'Ambiguous launcher folder.' }
+} else {
+    # A launcher can ship standard and znver5 executables sharing one plugin directory.
+    $families = @($candidates | ForEach-Object { ($_ -split '[-.]')[0] } | Sort-Object -Unique)
+    if ($families.Count -ne 1) { throw 'Ambiguous launcher folder.' }
+    $launcher = $candidates[0]
+}
+$tequila = $launcher -eq 'tequila.exe'
+$native = $launcher -like 'larp*.exe'
 $files = @('vise_core.dll','vise-bundle.json','xinput1_4.dll')
-if ($native) { $files += @('larp.exe','larp_runtime.dll') } else { $files += 'vodka.exe' }
+if ($tequila) {
+    $child = Get-Item -LiteralPath (Join-Path $root 'native') -Force
+    if (!$child.PSIsContainer -or ($child.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Expected a regular native directory.'
+    }
+    $files += @('tequila.exe','native\tequila.exe')
+} elseif ($native) { $files += @($launcher,'larp_runtime.dll') } else { $files += $launcher }
 foreach ($file in $files) {
     $path = Join-Path $root $file
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing $file in $root" }
@@ -43,8 +69,8 @@ foreach ($file in $files) {
 $bundle = Get-Content -LiteralPath (Join-Path $root 'vise-bundle.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($bundle.target_build -ne '1.0.2.1' -or $bundle.platform -ne 'windows-x64' -or
     [version]$bundle.version -lt [version]'0.8.0') { throw 'Expected VISE 0.8.0+ for Windows x64 and GTA VI 1.0.2.1.' }
-if ($native -and [version]$bundle.version -lt [version]'1.1.0') {
-    throw 'Native LMB 0.9.1 requires the VISE 1.1.0+ runner integration.'
+if (($tequila -or $native) -and [version]$bundle.version -lt [version]'1.1.0') {
+    throw 'Tequila Native and LMB require the VISE 1.1.0+ runner integration.'
 }
 $plugins = Get-Item -LiteralPath (Join-Path $root 'plugins') -Force
 if (!$plugins.PSIsContainer -or ($plugins.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -62,78 +88,242 @@ if (Test-Path -LiteralPath (Join-Path $package 'src/EnhancedTrucks.cpp') -PathTy
         throw 'Package checksum mismatch. Extract a fresh ZIP.'
     }
 }
+$helper = Join-Path $PSScriptRoot 'Deactivate.dll'
+if ($src -eq (Join-Path $package 'build/EnhancedTrucks.asi')) {
+    $helper = Join-Path $package 'build/Deactivate.dll'
+    $off = Get-TruckDigest $helper
+} else {
+    $off = (Get-Content -LiteralPath "$helper.sha256" -Raw).Trim()
+    if ($off -notmatch '^[a-f0-9]{64}$' -or (Get-TruckDigest $helper) -ne $off) { throw 'Uninstall helper checksum mismatch.' }
+}
+$version = (Get-Content -LiteralPath "$package/VERSION" -Raw).Trim()
 $legacy = Join-Path $plugins.FullName 'MuleRamp.asi'
-$hasLegacy = Test-Path -LiteralPath $legacy
-if ($hasLegacy -and (Test-Path -LiteralPath $dest)) {
-    throw 'Both plugin names are present. Check vise.log and retain only the active plugin path before updating.'
-}
-# VISE hot reload identifies the loaded plugin by its original path.
-if ($hasLegacy) { $dest = $legacy }
-$exists = Test-Path -LiteralPath $dest
-if ($exists) {
-    $file = Get-Item -LiteralPath $dest -Force
-    if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "Expected a regular file at $dest"
-    }
-    if ((Get-TruckDigest $dest) -eq $expected) {
-        Install-TruckWarning $plugins.FullName $Game -Check:$Check
-        Write-Host 'File verified on disk. Check the active version in vise.log.'; return }
-}
-if ($Check) { throw 'Enhanced Trucks is missing or differs from this package.' }
-if ($exists) {
-    # Never switch a resident plugin via a global reload. Only update a path
-    # watched by this instance of VISE. A stale log cannot prove that it is.
-    $exe = if ($native) { 'larp.exe' } else { 'vodka.exe' }
-    $process = @(Get-TruckRunnerProcess $root $exe)
-    $log = Get-Item -LiteralPath (Join-Path $root 'vise.log') -ErrorAction SilentlyContinue
-    $watch = $false
-    if ($process.Count -eq 1 -and $log -and $log.LastWriteTime -ge $process[0].StartTime -and
-        !($log.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
-        ($process[0].Modules.FileName -contains (Join-Path $root 'vise_core.dll'))) {
-        $boot = $false
-        foreach ($line in Get-Content -LiteralPath $log.FullName -Encoding UTF8) {
-            if ($line -match 'vise_core bootstrap started.*\broot=(.+)$') {
-                $boot = $Matches[1].Trim() -eq $root
-                $watch = $false
-            } elseif ($boot -and $line -match 'loaded config .*enable_plugin_watch=') {
-                $watch = $line -match '\benable_plugin_watch=true\b'
-            } elseif ($line -match 'vise_core shutdown') {
-                $watch = $false
-                $boot = $false
-            }
+$pluginStem = 'EnhancedTrucks'
+# The public 0.9.63 installer wrote no receipt and could retain either ASI name.
+$public063 = '45174DA8D4BCF6C8B7E41A277ACA0613FA5A324C5FFB8A9A718D869E85458837'
+$assets = Join-Path $plugins.FullName 'EnhancedTrucks-assets'
+$receipt = Join-Path $assets 'install.json'
+$oldTequila = 'D1EF91BBFB2C1328CA1CD198ECD17F2BFA26E6A20F8A4390305DF581325F1EBF'
+$newTequila = '1067AFE8030B47DE92EF836E2897635EB11C7BBFBE992FDEF9841835BBBB6EC9'
+$saved = Join-Path $plugins.FullName 'MuleRamp.tequila4.asi.bak'
+$integrated = $false
+$knownSource = $false
+if ((Test-Path -LiteralPath $legacy) -or ($tequila -and (Test-Path -LiteralPath $saved))) {
+    if (Test-Path -LiteralPath $legacy) { Assert-TruckPath $legacy }
+    if (Test-Path -LiteralPath $saved) { Assert-TruckPath $saved }
+    $installed = if ([IO.File]::Exists($legacy)) { Get-TruckDigest $legacy }
+    if (Test-Path -LiteralPath $dest) { throw 'Existing MuleRamp.asi preserved. Both truck plugins are present.' }
+    $pluginStem = 'MuleRamp'
+    $dest = $legacy
+    if ($installed -and $installed -notin @($oldTequila,$newTequila) -and !(Test-Path -LiteralPath $saved)) {
+        if ($installed -ne $public063 -and !(Test-Path -LiteralPath $receipt -PathType Leaf)) {
+            throw 'Existing MuleRamp.asi preserved. Unknown truck plugin.'
         }
+    } else {
+        if (!$tequila -or
+            ($installed -and $installed -notin @($oldTequila,$newTequila)) -or
+            ((Test-Path -LiteralPath $saved) -and (Get-TruckDigest $saved) -ne $oldTequila)) {
+            throw 'Existing MuleRamp.asi preserved. Unknown or conflicting truck plugin.'
+        }
+        $src = Join-Path $PSScriptRoot 'TequilaUpgrade.bin'
+        if (![IO.File]::Exists($src) -or (Get-TruckDigest $src) -ne $newTequila) {
+            throw 'Existing MuleRamp.asi preserved. This ZIP lacks its matching upgrade.'
+        }
+        $knownSource = $installed -eq $oldTequila
+        $integrated = $true
+        $expected = $newTequila
+        $version = '0.9.64+tequila.5'
     }
-    if (!$watch) { throw 'Existing file preserved. No active VISE plugin watcher verified for this runner.' }
 }
-if ($exists -and !$Update) {
-    if (!$PSBoundParameters.ContainsKey('Runner')) {
-        $Update = (Read-Host "Back up and replace $dest with Enhanced Trucks? [y/N]") -eq 'y'
+$wave = Join-Path $plugins.FullName $warningPath
+$waveDir = Split-Path -Parent $wave
+if ($integrated) {
+    $wave = Join-Path $plugins.FullName 'MuleRamp-assets\ramp-warning.wav'
+    $waveDir = Split-Path -Parent $wave
+}
+function Install-TruckResources([switch]$Verify) {
+    if (!$integrated) {
+        Install-TruckWarning $plugins.FullName $Game -Check:$Verify
+        return
     }
-    if (!$Update) { throw 'Existing file preserved. Use -Update to keep a backup and replace it.' }
+    if (!(Test-TruckWarning $wave)) { throw 'Integrated resource missing or modified. Existing plugin preserved.' }
+    if (!$Verify) { $null = [IO.Directory]::CreateDirectory($assets) }
 }
-$originalDigest = if ($exists) { Get-TruckDigest $dest }
+$logPath = Join-Path $root 'vise.log'
+function Assert-TruckFiles {
+    foreach ($path in $dest,$assets,$waveDir,$wave,$receipt) {
+        if (Test-Path -LiteralPath $path) { Assert-TruckPath $path }
+    }
+    if (($dest -ne $legacy -and (Test-Path -LiteralPath $legacy)) -or
+        ($dest -eq $legacy -and (Test-Path -LiteralPath (Join-Path $plugins.FullName 'EnhancedTrucks.asi')))) {
+        throw 'Conflicting truck plugin detected.'
+    }
+}
+Assert-TruckFiles
+$exists = Test-Path -LiteralPath $dest -PathType Leaf
+if ($Check) {
+    if (!$exists -or (Get-TruckDigest $dest) -ne $expected) { throw 'Enhanced Trucks is missing or differs from this package.' }
+    Install-TruckResources -Verify
+    Write-Host 'Installation files verified.'
+    return
+}
+$liveInstall = Test-TruckRunning $root
+$session = $null
+if ($liveInstall) {
+    $session = Find-TruckSession $root
+    $gameExe = if ($tequila) { 'native\tequila.exe' } else { $launcher }
+    if ($session.Path -ne (Join-Path $root $gameExe)) { throw 'Unexpected game process.' }
+    $null = Get-TruckLog
+    $before = Get-TruckShadow
+} else {
+    Write-Host "[VISE] Offline setup for $launcher"
+    $before = [pscustomobject]@{Number=-1;Hash=''}
+}
+$owned = Test-Path -LiteralPath $receipt -PathType Leaf
+if ($owned) {
+    $record = Get-Content -LiteralPath $receipt -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($record.product -cne 'EnhancedTrucks/1' -or $record.plugin -notmatch '^[a-f0-9]{64}$' -or
+        $record.audio -notin $warningHashes -or $record.ownsAudio -isnot [bool]) { throw 'Unknown installation record preserved.' }
+    $recordDigest = Get-TruckDigest $receipt
+}
+if ($exists) {
+    $old = Get-TruckDigest $dest
+    $recognized = (!$integrated -and $old -eq $public063) -or ($knownSource -and $old -eq $oldTequila)
+    if (($owned -and $old -ne $record.plugin) -or (!$owned -and (!$recognized -or $Uninstall))) {
+        throw 'Unknown or modified plugin preserved.'
+    }
+    if ($liveInstall -and $before.Hash -ne $old) { throw 'Active plugin differs from the installed file. No changes made.' }
+    if (!$Uninstall -and $old -eq $expected) {
+        Install-TruckResources -Verify
+        if ($liveInstall -and !(Get-TruckLog).Contains("Enhanced Trucks $version ready.")) { throw 'Installation exists but registration is unconfirmed.' }
+        Write-Host 'Enhanced Trucks is already installed.'
+        return
+    }
+} else {
+    if ($before.Hash -and $before.Hash -ne $off) { throw 'A previous plugin is still active. Existing resources preserved.' }
+    if ($Uninstall -and !$owned) { Write-Host 'Enhanced Trucks is already uninstalled.'; return }
+}
+if (!$Uninstall -and !$integrated -and !$Game -and !$native) { $Game = Find-TruckGame }
 $id = [guid]::NewGuid().ToString('N')
 $stage = "$dest.$id.tmp"
 $backup = "$dest.$id.bak"
-try {
-    [IO.File]::Copy($src,$stage)
-    if ((Get-TruckDigest $stage) -ne $expected) { throw 'Copy failed verification.' }
-    Install-TruckWarning $plugins.FullName $Game
-    if ($exists) {
-        $now = @(Get-TruckRunnerProcess $root $exe)
-        if ($now.Count -ne 1 -or $process[0].Id -ne $now[0].Id -or
-            $process[0].StartTime -ne $now[0].StartTime -or
-            (Get-TruckDigest $dest) -ne $originalDigest) {
-            throw 'Runner or plugin changed during staging. Existing file preserved.'
+$newReceipt = "$receipt.$id.tmp"
+$hadWave = Test-Path -LiteralPath $wave
+$hadAssets = Test-Path -LiteralPath $assets
+$hadWaveDir = Test-Path -LiteralPath $waveDir
+function Remove-TruckAssets($Record) {
+    Assert-TruckFiles
+    if ($Record.ownsAudio -and (Test-Path -LiteralPath $wave -PathType Leaf) -and
+        (Get-TruckDigest $wave) -eq $Record.audio) { [IO.File]::Delete($wave) }
+    if ($owned -and (Get-TruckDigest $receipt) -eq $recordDigest) { [IO.File]::Delete($receipt) }
+    foreach ($dir in $waveDir,$assets) {
+        if (($dir -eq $waveDir -and !$Record.ownsWaveDir) -or ($dir -eq $assets -and !$Record.ownsAssets)) { continue }
+        if ([IO.Directory]::Exists($dir) -and ![IO.Directory]::GetFileSystemEntries($dir).Length) {
+            [IO.Directory]::Delete($dir,$false)
         }
-        [IO.File]::Replace($stage,$dest,$backup)
-        Write-Host "Previous plugin saved to $backup"
-    } else {
-        [IO.File]::Move($stage,$dest)
     }
-    if ((Get-TruckDigest $dest) -ne $expected) { throw "Verify the installed file at $dest" }
-    Write-Host "Staged $dest"
-    Write-Host 'Files staged only. Verify the individual ASI, ready line and warning sound in this session of vise.log.'
+}
+if ($Uninstall -and !$exists) {
+    if ($liveInstall -and $before.Hash -ne $off) { throw 'Cannot confirm previous unload. Files preserved.' }
+    Remove-TruckAssets $record
+    Write-Host 'Enhanced Trucks uninstalled.'
+    return
+}
+$payload = if ($Uninstall) { $helper } else { $src }
+$target = if ($Uninstall) { $off } else { $expected }
+$marker = if ($Uninstall) { 'Enhanced Trucks inactive (no callbacks).' } else { "Enhanced Trucks $version ready." }
+$swapped = $false
+try {
+    if (!$Uninstall -or $liveInstall) {
+        [IO.File]::Copy($payload,$stage)
+        if ((Get-TruckDigest $stage) -ne $target) { throw 'Copy failed verification.' }
+    }
+    if (!$Uninstall) {
+        Install-TruckResources
+        $new = [ordered]@{
+            product='EnhancedTrucks/1'; plugin=$expected; audio=(Get-TruckDigest $wave)
+            ownsAudio=(!$integrated -and (!$hadWave -or ($owned -and $record.ownsAudio)))
+            ownsAssets=(!$hadAssets -or ($owned -and $record.ownsAssets))
+            ownsWaveDir=(!$integrated -and (!$hadWaveDir -or ($owned -and $record.ownsWaveDir)))
+        }
+        [IO.File]::WriteAllText($newReceipt,($new | ConvertTo-Json))
+    }
+    Assert-TruckFiles
+    if ($liveInstall) {
+        $prior = Get-TruckLog
+        $now = Get-TruckShadow
+    } else {
+        Assert-TruckOffline
+        $now = $before
+    }
+    if ($now.Number -ne $before.Number -or $now.Hash -ne $before.Hash -or
+        ($exists -and (Get-TruckDigest $dest) -ne $old) -or
+        ($owned -and (Get-TruckDigest $receipt) -ne $recordDigest) -or
+        (!$owned -and (Test-Path -LiteralPath $receipt))) { throw 'Installation changed during staging.' }
+    if ($knownSource -and !(Test-Path -LiteralPath $saved)) {
+        [IO.File]::Copy($dest,$saved)
+        if ((Get-TruckDigest $saved) -ne $oldTequila) { throw 'Backup failed verification.' }
+    }
+    if (!$Uninstall -and $exists -and !$integrated) {
+        $previous = "$dest.$old.bak"
+        if (Test-Path -LiteralPath $previous) { Assert-TruckPath $previous }
+        else { [IO.File]::Copy($dest,$previous) }
+        if ((Get-TruckDigest $previous) -ne $old) { throw 'Backup failed verification. Existing plugin preserved.' }
+    }
+    if (!$liveInstall) { Assert-TruckOffline }
+    if ($Uninstall -and !$liveInstall) {
+        [IO.File]::Move($dest,$backup)
+        try {
+            if ((Get-TruckDigest $backup) -ne $old) { throw 'Plugin changed while uninstalling.' }
+            Remove-TruckAssets $record
+        } catch {
+            if (![IO.File]::Exists($dest)) { [IO.File]::Move($backup,$dest) }
+            throw
+        }
+        [IO.File]::Delete($backup)
+        Write-Host 'Enhanced Trucks uninstalled (offline).'
+        return
+    }
+    if ($exists) { [IO.File]::Replace($stage,$dest,$backup) }
+    else { [IO.File]::Move($stage,$dest) }
+    $swapped = $true
+    if ($liveInstall) {
+        Write-Host "[VISE] Verifying Enhanced Trucks in the running game"
+        Wait-TruckSwitch $before $target $prior $marker
+    }
+    Assert-TruckFiles
+    if ((Get-TruckDigest $dest) -ne $target) { throw 'Plugin changed after staging.' }
+    if ($Uninstall) {
+        [IO.File]::Delete($dest)
+        Remove-TruckAssets $record
+        Write-Host 'Enhanced Trucks uninstalled.'
+    } else {
+        if ($owned) { [IO.File]::Replace($newReceipt,$receipt,"$receipt.$id.bak") }
+        else { [IO.File]::Move($newReceipt,$receipt) }
+        Write-Host 'Enhanced Trucks installed.'
+    }
+    if ($exists -and (Get-TruckDigest $backup) -eq $old) { [IO.File]::Delete($backup) }
+    if (!$Uninstall -and $owned -and (Get-TruckDigest "$receipt.$id.bak") -eq $recordDigest) { [IO.File]::Delete("$receipt.$id.bak") }
+} catch {
+    if ($swapped -and (Test-Path -LiteralPath $dest -PathType Leaf) -and (Get-TruckDigest $dest) -eq $target) {
+        Assert-TruckFiles
+        $live = if ($liveInstall) { Get-TruckShadow } else { $before }
+        if ($exists -and (Get-TruckDigest $backup) -eq $old) {
+            [IO.File]::Replace($backup,$dest,$stage)
+            Write-Warning 'Previous plugin file restored. Session status unconfirmed.'
+        } elseif (!$exists -and $live.Number -eq $before.Number) {
+            [IO.File]::Delete($dest)
+            if (!$owned -and $new) {
+                [IO.File]::Delete($newReceipt)
+                Remove-TruckAssets $new
+            }
+        } elseif (!$exists -and $live.Hash -eq $target -and (Test-Path -LiteralPath $newReceipt)) {
+            [IO.File]::Move($newReceipt,$receipt)
+        }
+    }
+    throw
 } finally {
-    if (Test-Path -LiteralPath $stage -PathType Leaf) { Remove-Item -LiteralPath $stage }
+    foreach ($temp in $stage,$newReceipt) {
+        if (Test-Path -LiteralPath $temp -PathType Leaf) { [IO.File]::Delete($temp) }
+    }
 }

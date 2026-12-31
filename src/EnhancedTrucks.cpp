@@ -1391,7 +1391,6 @@ struct DeckGuard {
 #include "CargoTracker.inc"
 #include "BensonLever.inc"
 #include "BensonDock.inc"
-#include "MBSpawn.inc"
 
 namespace carrierAccess {
 bool isCarrierModel(uint64_t key) { return carrierModel(key); }
@@ -1501,11 +1500,6 @@ static void VISE_CALL keyboard(void *, uint32_t key, int32_t down, uint32_t mods
         return;
     const bool alt = mods & VISE_KEY_MOD_ALT, held = mods & VISE_KEY_MOD_REPEAT, up = !down;
     const bool ctrl = mods & VISE_KEY_MOD_CTRL, shift = mods & VISE_KEY_MOD_SHIFT;
-    if (key == VK_F10) {
-        if (mbSpawn::press(key, alt, ctrl, shift, held, up))
-            mbSpawn::requested = true;
-        return;
-    }
     if (key == 'E')
         eHeld = !up && !alt;
     if (up || held || alt)
@@ -1662,16 +1656,14 @@ static void startModules() {
     carrierSlot::install();
     cabDock::install();
     cargoTracker::install();
-    deckWarning::localBeep::load();
+    deckWarning::localBeep::load(L"plugins\\EnhancedTrucks-assets\\warning-v1\\ramp-warning.wav");
     deckWarning::install();
     transport::mission::install();
 }
 
 static void stopModules() {
     command = None;
-    mbSpawn::requested = false;
     eHeld = false;
-    mbSpawn::fit = {};
     hold = {};
     entryGuard = {};
     hoodMotion = {};
@@ -1698,7 +1690,7 @@ static void run() {
     bool running = settings::master.load(), removing = false;
     if (running)
         startModules();
-    logLine("Enhanced Trucks 0.9.63 ready. Localized ramp controls and movement warning.");
+    logLine("Enhanced Trucks 0.9.65 ready.");
     uint64_t last = GetTickCount64();
     for (;;) {
         scriptWait(running ? 0 : 120);
@@ -1734,7 +1726,6 @@ static void run() {
                 transport::mission::tick(dt);
             continue;
         }
-        mbSpawn::tick(dt);
         cargoTracker::tick();
         cargoTracker::report();
         deckWarning::report();
@@ -1816,7 +1807,7 @@ static void cleanup() {
 #ifndef MULE_TEST
 VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info) {
     mule::settings::load();
-    return game::start(host, info, "Enhanced Trucks", "0.9.63", {game::script<mule::run>}, mule::keyboard);
+    return game::start(host, info, "Enhanced Trucks", "0.9.65", {game::script<mule::run>}, mule::keyboard);
 }
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1 *) {
     mule::debugMenu::detach();

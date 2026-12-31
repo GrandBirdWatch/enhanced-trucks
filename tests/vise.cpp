@@ -5,6 +5,78 @@
 #include <cassert>
 #include "../src/SteelSpawn.h"
 
+
+#include <atomic>
+#include <cwchar>
+
+// Reproduce the Tequila child EXE + root VISE core split without playing
+// sound or starting a game. Exercise the same load/tick/unload as the ASI.
+namespace warningTest {
+static int starts, stops;
+static bool fail, missing;
+static const wchar_t *expected;
+static HMODULE WINAPI GetModuleHandleW(LPCWSTR name) {
+    assert(name && !wcscmp(name, L"vise_core.dll"));
+    return HMODULE(1);
+}
+static DWORD WINAPI mockModulePath(HMODULE module, LPWSTR dest, DWORD n) {
+    const auto source = module ? L"D:\\Truck Test\\vise_core.dll" : L"D:\\Truck Test\\native\\tequila.exe";
+    assert(wcscpy_s(dest, n, source) == 0);
+    return DWORD(wcslen(dest));
+}
+static DWORD WINAPI GetFileAttributesW(LPCWSTR path) {
+    assert(!wcscmp(path, expected));
+    return missing ? INVALID_FILE_ATTRIBUTES : FILE_ATTRIBUTE_NORMAL;
+}
+static BOOL WINAPI sound(LPCWSTR path, HMODULE, DWORD flags) {
+    if (path) {
+        assert(!wcscmp(path, expected) && flags == 0x2000b);
+        ++starts;
+        return !fail;
+    }
+    assert(!flags);
+    ++stops;
+    return TRUE;
+}
+#define GetModuleFileNameW mockModulePath
+#include "../src/RampAudio.inc"
+#undef GetModuleFileNameW
+static void run() {
+    using namespace localBeep;
+    wchar_t blank[MAX_PATH]{};
+    assert(!assetPath(blank,0,L"x") && !assetPath(blank,MAX_PATH,L"x"));
+    for (bool integrated : {true, false}) {
+        const auto asset = integrated ? L"plugins\\MuleRamp-assets\\ramp-warning.wav" :
+            L"plugins\\EnhancedTrucks-assets\\warning-v1\\ramp-warning.wav";
+        expected = integrated ? L"D:\\Truck Test\\plugins\\MuleRamp-assets\\ramp-warning.wav" :
+            L"D:\\Truck Test\\plugins\\EnhancedTrucks-assets\\warning-v1\\ramp-warning.wav";
+        missing = true;
+        load(asset);
+        assert(!available && !module);
+        missing = false;
+        for (int round=0; round!=2; ++round) {
+            starts = stops = 0;
+            load(asset);
+            assert(available && playFile);
+            playFile = sound;
+            tick(false); tick(true); tick(true);
+            assert(starts == 1 && !stops);
+            tick(false); tick(false); tick(true);
+            unload(); unload();
+            assert(starts == 2 && stops == 2 && !available && !playing && !module);
+        }
+        load(asset);
+        playFile = sound;
+        fail = true;
+        tick(true); tick(true);
+        assert(starts == 3 && !playing && !available && !playFile);
+        unload();
+        fail = false;
+    }
+    puts("PASS Tequila native child, VISE root WAV, missing file, loop, interruption, reload and failed playback");
+}
+}
+
 namespace {
 constexpr uint64_t model = 0x449A8943A9DA8B26ull;
 constexpr Entity old{1, 10}, fresh{2, 11};
@@ -88,6 +160,12 @@ void runnerMapping() {
     auto &index = *reinterpret_cast<uint32_t *>(image + 0x6e08b2c);
     assert(init() && runtime.slot == 0 && runtime.size == lmb);
     runtime = {};
+    game::image.image_size = 0x0B073000u;
+    assert(init() && runtime.slot == 0 && runtime.size == 0x0B073000u);
+    runtime = {};
+    game::image.image_size++;
+    assert(!init());
+    game::image.image_size = lmb;
     index = 9;
     assert(init() && runtime.slot == 9);
     runtime = {};
@@ -216,6 +294,7 @@ int main() {
     assert(!full.submit(1) && calls == 0);
     assert(!game::invoke<Entity>(1).valid());
     assert(!game::invoke<int>(2));
+    warningTest::run();
     runnerMapping();
     steelTest();
     for (bool succeeds : {false, true}) {

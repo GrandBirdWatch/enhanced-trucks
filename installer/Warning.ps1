@@ -41,7 +41,7 @@ function New-TruckWarning([string]$Game, [string]$Work) {
             }
         }
     }
-    if (!$Game -and !$native) {
+    if (!$Game -and !$native -and !$tequila) {
         $process = Get-CimInstance Win32_Process -Filter "name='vodka.exe'" -ErrorAction SilentlyContinue |
             Where-Object { $_.ExecutablePath -eq (Join-Path $root 'vodka.exe') } | Select-Object -First 1
         if ($process.CommandLine -match '\brun\s+"?([^"]+?)[\\/]game_scarlett_master\.exe\b') {

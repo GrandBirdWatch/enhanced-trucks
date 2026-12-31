@@ -50,14 +50,9 @@ int roadCalls;
 uint32_t bedId;
 bool largeBones{};
 bool seatedProbeTest{}, ignoreDriver{};
-BOOL installBed(Entity h, uint32_t id) {
-    if (h == car || h == secondCar) {
-        (h == car ? factoryTracker : secondFactoryTracker) = id;
-        return TRUE;
-    }
-    assert(h == truck && id == 0x09c65b81);
-    bedId = id;
-    largeBones = true;
+BOOL installTracker(Entity h, uint32_t id) {
+    assert(h == car || h == secondCar);
+    (h == car ? factoryTracker : secondFactoryTracker) = id;
     return TRUE;
 }
 BOOL stripCargo(Entity h, uint32_t item) {
@@ -160,7 +155,7 @@ void reset() {
 } // namespace fake
 #define spawnObject fake::spawn
 #define getVehicleParts fake::readParts
-#define addVehiclePart fake::installBed
+#define addVehiclePart fake::installTracker
 #define removeVehiclePart fake::stripCargo
 #define logLine fake::notify
 #define memRead fake::readPose
@@ -2744,16 +2739,12 @@ int main() {
     bedId = 0x1c20a854;
     driver = {};
     parkedTruck = true;
-    assert(mbSpawn::press(VK_F10, 0, 0, 0, 0, 0) && !mbSpawn::press(VK_F10, 0, 0, 0, 1, 0) &&
-           !mbSpawn::press(VK_F11, 0, 0, 0, 0, 0) && !mbSpawn::press(VK_F10, 0, 1, 0, 0, 0));
-    assert(!transporter(truck));
-    mbSpawn::Fit job{truck};
-    job.tick(.4f);
-    assert(!largeBones);
-    job.tick(.4f);
-    job.tick(.4f);
-    assert(!job.truck.valid() && transporter(truck) && bedId == MBTransport);
-    puts("PASS F10 single press and MB2-10 large carrier fit and verification");
+    assert(!transporter(truck) && bedId == 0x1c20a854);
+    // Simulate an existing MB2-10 already equipped with a carrier bed.
+    bedId = MBTransport;
+    largeBones = true;
+    assert(transporter(truck) && bedId == MBTransport);
+    puts("PASS MB2-10 recognizes the existing carrier bed and leaves other beds alone");
     alternate = false;
     Pose mbBase{{0,0,0,1}, {0,-4.256f,-.448f}, {1,1,1}};
     Pose mbSlot = mbBase;

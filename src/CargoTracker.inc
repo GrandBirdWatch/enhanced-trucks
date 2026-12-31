@@ -122,7 +122,7 @@ struct TrackerLease {
     }
     void log(const char *action) const {
         char line[144];
-        snprintf(line, sizeof line, "MuleRamp cargo tracker: %s item=%08x vehicle=%08x", action, item,
+        snprintf(line, sizeof line, "Enhanced Trucks cargo tracker: %s item=%08x vehicle=%08x", action, item,
                  index);
         logLine(line);
     }
@@ -274,7 +274,7 @@ static void install() {
         memcmp(image + indexLookup, "\x89\xca\x81\xe2\xff\xff\x01\0", 8) ||
         memcmp(image + handleLookup, "\x56\x48\x83\xec\x20\xe8\x76\x22\x70\xff", 10) ||
         memcmp(image + handleEncode, "\x41\x56\x56\x57\x53\x48\x83\xec\x38", 9))
-        return logLine("MuleRamp cargo tracker: game layout unavailable.");
+        return logLine("Enhanced Trucks cargo tracker: game layout unavailable.");
     attachmentComponent = reinterpret_cast<GetComponent>(image + attachmentLookup);
     modelInfo = reinterpret_cast<GetComponent>(image + modelLookup);
     resolveIndex = reinterpret_cast<GetComponent>(image + indexLookup);
@@ -284,7 +284,7 @@ static void install() {
     const int hook = hookInstall(image + slotLookup, (void *)read, (void **)&original,
                                  slotCode, sizeof slotCode);
     if (hook <= 0)
-        return logLine("MuleRamp cargo tracker: fitted-part hook unavailable.");
+        return logLine("Enhanced Trucks cargo tracker: fitted-part hook unavailable.");
     fittedHookReady = true;
     constexpr unsigned char nextCode[] = {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec,
                                           0x28, 0x48, 0x89, 0xd6, 0x8b, 0x52, 0x10};
@@ -297,19 +297,19 @@ static void install() {
                     (void **)&originalStatus, statusCode, sizeof statusCode) > 0;
     if (next > 0 && !status)
         hookRemove(next);
-    logLine(status ? "MuleRamp cargo tracker: slot and vehicle status filters ready."
-                   : "MuleRamp cargo tracker: slot filter ready; vehicle status hook unavailable.");
+    logLine(status ? "Enhanced Trucks cargo tracker: slot and vehicle status filters ready."
+                   : "Enhanced Trucks cargo tracker: slot filter ready; vehicle status hook unavailable.");
 }
 
 static void report() {
     static bool printed{}, printedStatus{};
     if (!printed && masked.load(std::memory_order_relaxed)) {
         printed = true;
-        logLine("MuleRamp cargo tracker: masked a tracker on a game-attached load.");
+        logLine("Enhanced Trucks cargo tracker: masked a tracker on a game-attached load.");
     }
     if (!printedStatus && maskedStatus.load(std::memory_order_relaxed)) {
         printedStatus = true;
-        logLine("MuleRamp cargo tracker: masked the game-attached vehicle's tracker status.");
+        logLine("Enhanced Trucks cargo tracker: masked the game-attached vehicle's tracker status.");
     }
 }
 #endif
