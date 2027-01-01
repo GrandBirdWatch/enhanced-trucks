@@ -62,6 +62,8 @@ struct HoodMotion {
 } hoodMotion;
 
 static bool transporter(Entity h) {
+    if (h.valid() && workshopTruck == h)
+        return false;
     const auto key = model(h);
     const auto expected = carrierPart(key);
     if (!expected)
@@ -85,12 +87,19 @@ static bool transporter(Entity h) {
 struct DeckFit {
     float shift{}, height{};
 };
+static Entity verifiedDeckObject(Entity truck);
 static bool carrierDeckFit(Entity h, uint64_t key, DeckFit &fit);
 static bool canRollDeck(Entity h, const Ramp &steel, const Cargo &load,
                         Entity *existing = nullptr, bool cab = false, Entity staged = {}) {
     if (steel.mode != Idle || !transporter(h))
         return false;
     Entity secured = staged, object = staged;
+    if (hasDeckObject(h)) {
+        object = verifiedDeckObject(h);
+        if (!object.valid() || load.car.valid())
+            return false;
+        secured = object;
+    }
     if (load.car.valid()) {
         if (load.truck != h || !load.confirmed || !connected(load) ||
             alive(VEHICLE::GET_DRIVER_OF_VEHICLE(load.car)))
@@ -288,6 +297,22 @@ static float staticRoadAtTail(Entity truck, float rear) {
 #include "BensonWarning.inc"
 static void followDeck(Cargo &load, V pivot, float progress, float tilt, const DeckSpec &spec);
 static void recoverTrackMount(Cargo &load);
+struct ObjectCargo {
+    Entity object{};
+    uint64_t model{};
+    V home{}, offset{};
+    float pitch{}, deadline{}, check{};
+    bool confirmed{}, warned{};
+    V forward{0, 1, 0}, up{0, 0, 1};
+    bool spawnedByMod{};
+
+    bool linked(Entity truck) const {
+        return same(object, model) && IS_ENTITY_ATTACHED_TO_ENTITY(object, truck);
+    }
+    void updatePose(Entity truck, V pivot, float progress, float tilt, const DeckSpec &spec);
+    void monitor(Entity truck, float dt);
+};
+static ObjectCargo *deckObject(Entity truck);
 struct DeckPreview {
     Entity truck{};
     uint64_t key{};
@@ -413,6 +438,9 @@ struct DeckPreview {
     void stop(Cargo &load) {
         if (active() && load.mount.active && load.confirmed && !load.mount.releasing && connected(load))
             followDeck(load, parts[0].rest.p, 0, contact.tilt, spec);
+        if (active())
+            if (auto *object = deckObject(truck))
+                object->updatePose(truck, parts[0].rest.p, 0, contact.tilt, spec);
         pins.restore(load, truck, initial.vehicle);
         deckDraw::forget(initial.vehicle, initial.rig);
         support.remove();
@@ -509,6 +537,8 @@ struct DeckPreview {
             logLine("Benson preview: live skeleton or pose no longer matches.");
             return stop(load);
         }
+        if (auto *object = deckObject(truck))
+            object->updatePose(truck, parts[0].rest.p, progress, contact.tilt, spec);
         if (progress == 1 && !closing) {
             if (old < 1) {
                 lowered.truck = truck;
@@ -536,6 +566,7 @@ struct VehicleState {
     DeckPreview deck{};
     Ramp steel{};
     Cargo cargo{};
+    ObjectCargo objectCargo{};
 #ifndef MULE_TEST
     const unsigned char *warningVehicle{};
     void syncSteelWarning() {
@@ -591,6 +622,15 @@ static VehicleState *findVehicle(Entity h) {
             return &state;
     return nullptr;
 }
+static ObjectCargo *deckObject(Entity truck) {
+    auto *state = findVehicle(truck);
+    return state && state->objectCargo.object.valid() ? &state->objectCargo : nullptr;
+}
+static bool hasDeckObject(Entity truck) { return deckObject(truck) != nullptr; }
+static Entity verifiedDeckObject(Entity truck) {
+    auto *load = deckObject(truck);
+    return load && load->confirmed && load->linked(truck) ? load->object : Entity{};
+}
 static VehicleState &trackVehicle(Entity h) {
     if (auto *state = findVehicle(h))
         return *state;
@@ -622,6 +662,8 @@ static void steelCommand(float dt, Command cmd, Entity target = {}) {
         target = steelTarget(aboard, onFoot);
     if (!target.valid() || slideActive(target))
         return;
+    if (hasDeckObject(target) && cmd != Inspect)
+        return logLine("Cargo: unload the object before deploying the external steel ramp.");
     if (!findVehicle(target) && cmd != Toggle && cmd != ForcePlate && cmd != Inspect && cmd != Lever)
         return;
     if (!carrier(target) && !same(target, Mule))

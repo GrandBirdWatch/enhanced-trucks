@@ -36,7 +36,7 @@ SOURCE = COMMON | {
     "src/BensonDraw.inc", "src/BensonLever.inc", "src/BensonMotion.inc",
     "src/BensonPins.inc", "src/BensonStraps.inc", "src/BensonSurface.inc",
     "src/BensonWarning.inc", "src/RampAudio.inc", "src/CargoTracker.inc", "src/CarrierAccess.h",
-    "src/DebugMenu.inc", "src/EnhancedTrucks.cpp",
+    "src/ObjectCargo.inc", "src/ForkliftCargo.inc", "src/DebugMenu.inc", "src/EnhancedTrucks.cpp",
     "src/MuleSettings.h", "src/RampText.inc", "src/SlotIds.inc",
     "src/SteelSpawn.h", "src/TrackedCargo.inc",
     "transport/BuckMe.cpp", "transport/BuckMe.h", "transport/TransportDialogue.h",
@@ -58,6 +58,8 @@ def verify_plugin(data: bytes, version: str) -> None:
         raise ValueError("Expected a DLL")
     if f"Enhanced Trucks {version} ready".encode() not in data:
         raise ValueError("Plugin version does not match VERSION")
+    if b"gbw_benson_workshop_v1" not in data or b"BensonTow: native" in data:
+        raise ValueError("Workshop ownership differs from the SprayGate contract")
     if b"MB2-10: stand on foot" in data or b"MB2-10: fitting carrier" in data:
         raise ValueError("Unexpected truck spawn command in the player plugin")
 
@@ -147,7 +149,7 @@ def embedded_python():
         return {"setup/python/" + filename: z.read(filename) for filename in z.namelist()}
 
 
-def build(zig, sdk, draft=False, include_tequila_upgrade=False):
+def build(zig, sdk, draft=False):
     files, version, notes = snapshot(draft)
     base = f"EnhancedTrucks-{version}"
     releases = ROOT / "dist" / ("drafts" if draft else "releases")
@@ -159,16 +161,6 @@ def build(zig, sdk, draft=False, include_tequila_upgrade=False):
         out.mkdir()
         src = out / f"{base}-source.zip"
         player = out / f"{base}-Windows-x64.zip"
-        # A local build can include the matching Tequila migration binary and its sources.
-        # Never substitute the standalone ASI for an installed bundle with extra features.
-        migration = ROOT / "build/deps/TequilaUpgrade.bin"
-        include_migration = include_tequila_upgrade or (draft and migration.is_file())
-        if include_migration:
-            integrated = migration.read_bytes()
-            sources = migration.with_name("TequilaUpgrade-source.zip").read_bytes()
-            if digest(integrated) != "1067afe8030b47de92ef836e2897635eb11c7bbfbe992fdef9841835bbbb6ec9" or digest(sources) != "3fd1c320afbdfc538cc1de4b2d38d0b099a6bbe4e1d9c354b3bc9ab906abe97b":
-                raise ValueError("Unexpected migration payload")
-            files["build/deps/TequilaUpgrade-source.zip"] = sources
         archive(src, base + "-source", files)
         with ZipFile(src) as z:
             z.extractall(temp)
@@ -194,8 +186,6 @@ def build(zig, sdk, draft=False, include_tequila_upgrade=False):
         payload["plugins/EnhancedTrucks.asi"] = binary
         payload["plugins/EnhancedTrucks.asi.sha256"] = (digest(binary) + "\n").encode()
         payload["INSTALL.txt"] = files["docs/INSTALL.txt"]
-        if include_migration:
-            payload["installer/TequilaUpgrade.bin"] = integrated
         payload.update(embedded_python())
         archive(player, base, payload)
         with ZipFile(player) as z:
@@ -225,5 +215,4 @@ if __name__ == "__main__":
     parser.add_argument("--zig", required=True)
     parser.add_argument("--sdk", required=True)
     parser.add_argument("--draft", action="store_true")
-    parser.add_argument("--include-tequila-upgrade", action="store_true")
     build(**vars(parser.parse_args()))

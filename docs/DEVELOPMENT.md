@@ -1,6 +1,6 @@
 # Build and package Enhanced Trucks
 
-Tequila Native PC with VISE 1.1.0 is the primary target. Use the folder containing vise_core.dll and plugins. The native game process runs one level below it. The same installer handles a verified integrated MuleRamp build when the matching upgrade payload is included. For a local release with the matching integrated plugin, run `.\Release.ps1 -IncludeTequilaUpgrade` with the verified `TequilaUpgrade.bin` and `TequilaUpgrade-source.zip` in `build/deps`. The option requires both pinned hashes and includes the matching sources in the source ZIP. Drafts include the pair when the binary is present. The default public build excludes both local files. Preserve other builds. The same player ZIP also lists native LMB, VODKA and VODKA Continued.
+Tequila Native PC with VISE 1.1.0 is the primary target. Use the folder containing vise_core.dll and plugins. The native game process runs one level below it. The Tequila migration uses the same EnhancedTrucks.asi as a fresh installation. For recognized legacy bundles, the installer checks the separate SprayGate build and its active shadow during live upgrades. It keeps the MuleRamp filename and previously verified audio. Never package an older integrated binary. The same player ZIP also lists native LMB, VODKA and VODKA Continued.
 
 ## Build from source
 

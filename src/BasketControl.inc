@@ -738,21 +738,6 @@ static V bodyInBasket(Ptr base, const Rig &rig, const Pose &pin, Entity truck, P
     return localPoint(pin,relative(truck,ped));
 }
 
-static Hit probeVehicle(V at, float above, float below, Entity ignore) {
-    V a = at, b = at;
-    a.z += above;
-    b.z -= below;
-    const int ray = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(a, b, 2, ignore, 7);
-    alignas(16) V hitAt{}, normal{};
-    alignas(16) Entity hit{};
-    alignas(16) int touched[4]{};
-    if (ray && SHAPETEST::GET_SHAPE_TEST_RESULT(ray, (Any)touched, (Any)&hitAt, (Any)&normal,
-                                               (Any)&hit, false) == 2 &&
-        touched[0] && hitAt.z >= b.z && hitAt.z <= a.z)
-        return {hitAt.z, false, hit};
-    return {NAN, false, {}};
-}
-
 static Entity findBasket(Ped ped, Ptr base, Rig &rig, bool player) {
     const Entity last = PLAYER::GET_PLAYERS_LAST_VEHICLE();
     const auto check = [&](Entity h) {
@@ -772,7 +757,7 @@ static Entity findBasket(Ped ped, Ptr base, Rig &rig, bool player) {
     if (check(last))
         return last;
     const V position = point(ped);
-    const auto under = probeVehicle(position,.12f,1.50f,ped);
+    const auto under = forkliftCargo::probe(position,.12f,1.50f,ped,2);
     if (under.entity != last && check(under.entity))
         return under.entity;
     const auto closest = game::invoke<Entity>(vise::natives::VEHICLE::GET_CLOSEST_VEHICLE,
@@ -930,9 +915,9 @@ struct Station {
                     return reset();
                 // Stock baskets end before the widened centre. Use the stock
                 // floor when confirmed, but never wait on a missing ray hit.
-                if (pos.y > -.72f && probeVehicle(floor,.18f,.18f,ped).entity != truck) {
+                if (pos.y > -.72f && forkliftCargo::probe(floor,.18f,.18f,ped,2).entity != truck) {
                     V stock = GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(truck,floorCentre(pin,-.36f));
-                    if (probeVehicle(stock,.18f,.18f,ped).entity == truck)
+                    if (forkliftCargo::probe(stock,.18f,.18f,ped,2).entity == truck)
                         floor = stock;
                 }
                 standPlayer(ped,floor,ragdoll);

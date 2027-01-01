@@ -2,12 +2,12 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "../common/Vehicle.h"
+#include "../transport/BuckMe.h"
 #include "../common/World.h"
 #include "../common/GameText.h"
 #include "CarrierAccess.h"
 #include "MuleSettings.h"
 #include "../transport/TransportMission.h"
-#include "../transport/BuckMe.h"
 #ifndef MULE_TEST
 #include "SteelSpawn.h"
 #endif
@@ -103,6 +103,8 @@ static float carrierRear(Entity h, uint64_t key);
 static bool staleSupport(Entity truck, Entity sheet);
 static bool clearStaleSupport(Entity truck);
 static float staticRoadAtTail(Entity truck, float rear);
+static Entity workshopTruck{};
+static bool hasDeckObject(Entity truck);
 #ifndef MULE_TEST
 namespace cargoTracker {
 static void trackLoad(const Cargo &load);
@@ -172,6 +174,8 @@ static bool carrier(Entity h) {
         return false;
     uint64_t key = model(h);
     if (key == Benson) {
+        if (workshopTruck == h)
+            return false;
         uint32_t parts[512];
         int count = getVehicleParts(h, parts, 512);
         if (count > 0 && count <= 512 && std::find(parts, parts + count, 0xb2d32587u) != parts + count)
@@ -621,7 +625,7 @@ static bool atSteelControl(Entity h) {
     return fabsf(p.x) > 1.16f && fabsf(p.x) < 2.85f && fabsf(p.y - sideControlY(h, model(h))) < .85f &&
            fabsf(p.z) < 1.3f;
 }
-enum class Station { Outside, SteelLever, Hood, Deck };
+enum class Station { Outside, SteelLever, Hood, Deck, Forklift };
 constexpr V hoodLock{-1.024f, 1.822f, .523f};
 static V hoodPoint(uint64_t key) {
     if (key == MB210)
@@ -940,7 +944,7 @@ static void monitor(float dt, Ramp &ramp, Cargo &load, bool sliding = false) {
     }
 }
 static void latch(float dt, Ramp &ramp, Cargo &load, Entity slope = {}) {
-    if (load.car.valid() || (ramp.mode != Down && ramp.mode != Ready))
+    if (load.car.valid() || (ramp.mode != Down && ramp.mode != Ready) || hasDeckObject(ramp.truck))
         return;
     ramp.scan += dt;
     if (ramp.scan < 0.09f)
@@ -1202,7 +1206,7 @@ struct NativePrompt {
         if (shortcut && !(native > 0))
             game::invoke<void>(0x45D685814FA02FECull, id, fminf(1.f, seconds * 1000.f / HoldMs));
     }
-    uint32_t labels[4]{};
+    uint32_t labels[5]{};
     Hash language{};
     void localizeRamp(uint32_t fallback) {
         if (site != Station::Deck && site != Station::SteelLever)
@@ -1235,7 +1239,7 @@ struct NativePrompt {
             left = onLeft;
         }
         if (id && valid()) {
-            if (site != Station::Hood)
+            if (site == Station::Deck || site == Station::SteelLever)
                 localizeRamp(labels[lower ? 0 : 1]);
             if (!ready && game::invoke<BOOL>(0x127634E91716C1A1ull, id, false)) {
                 ready = true;
@@ -1253,12 +1257,21 @@ struct NativePrompt {
             return;
         retry = 1.f;
         ready = pressed = false;
-        const bool hood = site == Station::Hood;
-        uint32_t &text = labels[(hood ? 2 : 0) + (lower ? 0 : 1)];
-        if (!text)
+        const bool hood = site == Station::Hood, forklift = site == Station::Forklift;
+        uint32_t &text = labels[forklift ? 4 : (hood ? 2 : 0) + (lower ? 0 : 1)];
+        if (forklift && !text) {
+            for (const char *name : {"INTERACT_RELEASE", "INTERACT_UNLOAD", "INTERACT_USE", "INTERACT"}) {
+                const auto hash = labelHash(name, true);
+                if (game::invoke<BOOL>(0x8BA6C1B45C849525ull, hash)) {
+                    text = hash;
+                    break;
+                }
+            }
+        } else if (!text)
             text = leverLabel(lower, hood);
         auto key = model(truck);
-        V offset = hood ? hoodPoint(key) : V{(left ? -1 : 1) * leverX(key),
+        V offset = forklift ? relative(truck, PLAYER::PLAYER_PED_ID())
+                   : hood ? hoodPoint(key) : V{(left ? -1 : 1) * leverX(key),
                                   site == Station::Deck ? deckControlY(truck, key) : sideControlY(truck, key), 0.f};
         // Standalone world action, local to a vehicle. The game owns the button glyph.
         int action =
@@ -1270,15 +1283,11 @@ struct NativePrompt {
         id = action;
         language = 0;
         peak = -1;
-        if (!hood)
+        if (!hood && !forklift)
             game::invoke<void>(vise::natives::PLAYER::_SET_PLAYER_ACTION_PROMPT_INPUT_WINDOW, id, HoldMs);
-        if (hood && text)
+        if (text)
             game::invoke<void>(ActionLabel, id, text);
-        else if (!hood) {
-            if (text)
-                game::invoke<void>(ActionLabel, id, text);
-            localizeRamp(0);
-        }
+        localizeRamp(0);
         game::invoke<void>(0xCFA33217B89C90E4ull, id, labelHash("PRIORITY_HIGH", true));
         game::invoke<void>(GrantAction, id);
         char msg[160];
@@ -1387,6 +1396,8 @@ struct DeckGuard {
 
 #include "BensonMotion.inc"
 #include "TrackedCargo.inc"
+#include "ObjectCargo.inc"
+#include "ForkliftCargo.inc"
 #include "BasketControl.inc"
 #include "CargoTracker.inc"
 #include "BensonLever.inc"
@@ -1408,7 +1419,7 @@ DeckState deckState(Entity truck) {
 }
 
 bool canAcceptCargo(Entity truck) {
-    if (!alive(truck) || !parked(truck) || !deckState(truck).stowed)
+    if (!alive(truck) || !parked(truck) || !deckState(truck).stowed || hasDeckObject(truck))
         return false;
     const auto *known = cargoFor(truck);
     Entity existing{};
@@ -1468,6 +1479,8 @@ const char *rampStatus(Entity truck, bool report) {
     }
     if (transport::mission::usesCarrier(truck))
         return uiText::get(uiText::Id::BusyJob);
+    if (hasDeckObject(truck))
+        return uiText::get(uiText::Id::LooseCargo);
     if (state && state->cargo.car.valid())
         return uiText::get(uiText::Id::Loaded);
     if (state && state->deck.active())
@@ -1479,6 +1492,33 @@ const char *rampStatus(Entity truck, bool report) {
     return uiText::get(uiText::Id::Stowed);
 }
 
+bool workshopBlocked(Entity truck) {
+    if (transport::mission::usesCarrier(truck) || hasDeckObject(truck))
+        return true;
+    const auto *state = findVehicle(truck);
+    return state && (state->deck.active() || state->deck.support.sheet.valid() ||
+                     state->steel.mode != Idle || state->steel.plate.valid() || state->cargo.car.valid());
+}
+
+// VISE serializes both scripts on the game thread. The shop holds the
+// reservation across part verification waits. Never call natives on release.
+static std::atomic<bool> workshopOnline{};
+static int workshopAccess(Entity h, unsigned op) {
+    // 0 checks availability, 1 reserves, 2 releases, 3 probes the provider.
+    if (op == 3) return workshopOnline ? 1 : -1;
+    if (!workshopOnline || !h.valid())
+        return -1;
+    if (op == 2) {
+        if (workshopTruck == h)
+            workshopTruck = {};
+        return 1;
+    }
+    if (op > 1 || (op == 1 && workshopTruck.valid() && workshopTruck != h) || workshopBlocked(h))
+        return 0;
+    if (op == 1)
+        workshopTruck = h;
+    return 1;
+}
 
 static void operateDeck(Entity truck) {
     auto &state = trackVehicle(truck);
@@ -1657,6 +1697,8 @@ static void startModules() {
     cabDock::install();
     cargoTracker::install();
     deckWarning::localBeep::load(L"plugins\\EnhancedTrucks-assets\\warning-v1\\ramp-warning.wav");
+    if (!deckWarning::localBeep::available)
+        deckWarning::localBeep::load(L"plugins\\MuleRamp-assets\\ramp-warning.wav");
     deckWarning::install();
     transport::mission::install();
 }
@@ -1690,7 +1732,9 @@ static void run() {
     bool running = settings::master.load(), removing = false;
     if (running)
         startModules();
-    logLine("Enhanced Trucks 0.9.66 ready.");
+    logLine("Enhanced Trucks 0.9.67 ready. Ramp warning uses the VISE root.");
+    workshopOnline = true;
+    logLine("Enhanced Trucks: SprayGate workshop bridge v1 ready.");
     uint64_t last = GetTickCount64();
     for (;;) {
         scriptWait(running ? 0 : 120);
@@ -1738,8 +1782,9 @@ static void run() {
         hoodMotion.tick(dt);
         leverMotion.tick(dt);
         cabDock::process();
-        bool nearbyRampMoving = false, havePlayerPosition = false;
+        bool nearbyRampMoving = false;
         V playerPosition{};
+        bool havePlayerPosition = false;
         for (auto it = vehicleStates.begin(); it != vehicleStates.end();) {
             auto &state = *it;
             if (!same(state.entity, state.key)) {
@@ -1763,6 +1808,7 @@ static void run() {
                 const float dz = playerPosition.z - truckPosition.z;
                 nearbyRampMoving = dx*dx + dy*dy + dz*dz < 18.f*18.f;
             }
+            state.objectCargo.monitor(state.entity, dt);
             ++it;
         }
         leverPrompt(dt);
@@ -1776,6 +1822,7 @@ static void run() {
         const Entity driver = visible ? driven() : Entity{};
         basket::cabUpper.tick(driver,dt);
         trackUnhook.update(driver, dt);
+        forkliftCargo::handling.tick(driver, dt);
         transport::mission::tick(dt);
     }
 }
@@ -1789,6 +1836,7 @@ static void cleanup() {
     leverMotion.clear();
     prompt.hide();
     trackUnhook.clear();
+    forkliftCargo::handling.reset();
     deckGuard.release();
     for (auto &state : vehicleStates) {
         eraseVehicle(state);
@@ -1799,6 +1847,14 @@ static void cleanup() {
         const auto &load = state.cargo;
         if (load.mount.active && same(load.car, load.model) && IS_ENTITY_ATTACHED_TO_ENTITY(load.car, state.entity))
             game::invoke<void>(vise::natives::ENTITY::DETACH_ENTITY, load.car, true, true);
+        if (state.objectCargo.linked(state.entity)) {
+            alignas(16) Entity object = state.objectCargo.object;
+            game::invoke<void>(vise::natives::ENTITY::DETACH_ENTITY, object, true, true);
+            if (!IS_ENTITY_ATTACHED(object)) {
+                SET_ENTITY_COLLISION(object, true, true, false);
+                game::invoke<void>(vise::natives::ENTITY::SET_OBJECT_AS_NO_LONGER_NEEDED, &object);
+            }
+        }
     }
     vehicleStates.clear();
 }
@@ -1806,11 +1862,15 @@ static void cleanup() {
 } // namespace mule
 
 #ifndef MULE_TEST
+extern "C" __declspec(dllexport) int gbw_benson_workshop_v1(uint64_t a, uint64_t b, unsigned op) {
+    return mule::workshopAccess({a, b}, op);
+}
 VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info) {
     mule::settings::load();
-    return game::start(host, info, "Enhanced Trucks", "0.9.66", {game::script<mule::run>}, mule::keyboard);
+    return game::start(host, info, "Enhanced Trucks", "0.9.67", {game::script<mule::run>}, mule::keyboard);
 }
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1 *) {
+    mule::workshopOnline = false;
     mule::debugMenu::detach();
     game::host = nullptr; // VISE no longer permits native calls.
     mule::cleanup();
