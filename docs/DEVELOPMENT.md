@@ -30,6 +30,12 @@ The installer accepts the original verified MuleRamp beep. Otherwise it reads th
 
 The audio test in tests/vise.cpp simulates the nested native executable, VISE core path, interruptions, failed playback and repeated unloads. The generated file lives under `plugins/EnhancedTrucks-assets/warning-v1/ramp-warning.wav`. A future sound change should use a new directory and switch the path in both the installer and plugin. Leave the old resource available for hot reload and rollback.
 
+## VT dispatcher regression (issue #1)
+
+VT is experimental. By default the plugin skips the Activities hook and hides both VT and the BuckMe test deposit. An existing `[Modules]` value of `Transport=1` alone cannot enable it. For development, `ShowVT=1` under `[Debug]` in the runner's `MuleRamp.ini` exposes the controls on targeted plugin load. The VT toggle uses `[Modules]` → `Transport` and defaults to off when absent. A saved on value takes effect when debugging is enabled.
+
+Run `./build.ps1` to check the settings and both native output pointers in the mock host. For a live check, approach the dispatcher on foot to about 9 m without a job or carrier. With defaults, expect no dispatcher, marker or preview. With VT enabled, check for the preview confirmation and dispatcher readiness without a dimensions fault. Disable VT and check cleanup, then repeat after a targeted reload. A full delivery needs separate verification.
+
 ## Player package requirements
 
 Apply these release criteria to every supported launcher and executable variant. Record any gaps separately from passing tests.

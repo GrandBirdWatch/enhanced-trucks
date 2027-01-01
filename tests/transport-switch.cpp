@@ -32,6 +32,15 @@ vise_status_t VISE_CALL invoke(void *, uint64_t hash, vise_native_ctx_v1 *call) 
         return VISE_OK;
     };
     switch (hash) {
+    case 0x2FAB58182347222Aull: {
+        auto *lo = reinterpret_cast<V *>(call->args[1]);
+        auto *hi = reinterpret_cast<V *>(call->args[2]);
+        assert(lo == &cargoMin && hi == &cargoMax);
+        assert((call->args[1] & 15) == 0 && (call->args[2] & 15) == 0);
+        *lo = V{-1, -2, 0};
+        *hi = V{1, 2, 1};
+        break;
+    }
     case native::PLAYER::PLAYER_PED_ID: return result(player);
     case native::ENTITY::DOES_ENTITY_EXIST: return result(arg == 1 || (arg == 2 && hasPed) || (arg == 3 && hasCar));
     case native::ENTITY::GET_ENTITY_MODEL: return result(arg == 2 ? Dispatcher::mechanic : defaultCargo);
@@ -54,6 +63,25 @@ int main() {
     api.invoke_native = invoke;
     api.log = [](void *, vise_log_level_t, vise_str_view_t) {};
     game::host = &api;
+    namespace settings = mule::settings;
+    assert(settings::master && !settings::showVT && !settings::vt());
+    wchar_t dir[MAX_PATH]{}, file[MAX_PATH]{};
+    assert(GetFullPathNameW(L"build", MAX_PATH, dir, nullptr) < MAX_PATH && *dir);
+    assert(GetTempFileNameW(dir, L"evt", 0, file));
+    settings::loadFrom(file);
+    assert(settings::master && !settings::showVT && !settings::transport);
+    assert(WritePrivateProfileStringW(L"Modules", L"Transport", L"1", file));
+    settings::loadFrom(file);
+    assert(!settings::showVT && !settings::vt() && !key('T', true, true));
+    install();
+    assert(!calls);
+    assert(WritePrivateProfileStringW(L"Debug", L"ShowVT", L"1", file));
+    settings::loadFrom(file);
+    assert(settings::showVT && settings::vt());
+    assert(DeleteFileW(file));
+    puts("PASS VT hidden for fresh and legacy settings until debug opt-in");
+    assert(fitsCargo(defaultCargo, cargoMin, cargoMax));
+    puts("PASS both preview model dimensions outputs are 16-byte aligned");
     checkPreviousMarker();
     marker.id = 45;
     marker.target = Input::Dispatch;

@@ -89,12 +89,12 @@ static void tick() {
     Handle toggle{};
     if (api->toggle(id, uiText::get(uiText::Id::Master), uiText::get(uiText::Id::MasterHelp), settings::master,
                     toggleMaster, nullptr, &toggle) != VISE_OK ||
-        api->toggle(id, "VT", uiText::get(uiText::Id::JobHelp), settings::transport,
-                    toggleTransport, nullptr, &toggle) != VISE_OK ||
+        (settings::showVT && api->toggle(id, "VT", uiText::get(uiText::Id::JobHelp), settings::transport,
+                                        toggleTransport, nullptr, &toggle) != VISE_OK) ||
         api->action(id, uiText::get(uiText::Id::Log), uiText::get(uiText::Id::LogHelp), report,
                     nullptr, &toggle) != VISE_OK ||
-        api->action(id, uiText::get(uiText::Id::BankTest), uiText::get(uiText::Id::BankHelp), requestDeposit,
-                    nullptr, &toggle) != VISE_OK)
+        (settings::showVT && api->action(id, uiText::get(uiText::Id::BankTest), uiText::get(uiText::Id::BankHelp),
+                                        requestDeposit, nullptr, &toggle) != VISE_OK))
         detach();
 }
 } // namespace debugMenu

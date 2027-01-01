@@ -1701,7 +1701,8 @@ static void run() {
         if (settings::dirty.exchange(false)) {
             if (!settings::save())
                 logLine("Enhanced Trucks: could not save module settings.");
-            logLine(settings::vt() ? "Enhanced Trucks: VT enabled." : "Enhanced Trucks: VT disabled.");
+            if (settings::showVT)
+                logLine(settings::vt() ? "Enhanced Trucks: VT enabled." : "Enhanced Trucks: VT disabled.");
         }
         if (running && !settings::master) {
             stopModules();

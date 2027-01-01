@@ -56,7 +56,8 @@ bool usesCarrier(Entity truck) {
 }
 static Footprint carrierBody;
 static float retirementMissing{};
-static V cargoMin, cargoMax;
+// GET_MODEL_DIMENSIONS writes both packed vectors with aligned SIMD stores.
+alignas(16) static V cargoMin, cargoMax;
 static bool requestedModel{};
 static float spawnTime{}, carrierCheck{}, spaceCheck{};
 static bool needsMoreSpace{};
@@ -584,7 +585,8 @@ static void toggleDebugRoute() {
 }
 
 void install() {
-    activityIndex::install();
+    if (mule::settings::showVT)
+        activityIndex::install();
 }
 
 static void checkPreviousMarker() {
