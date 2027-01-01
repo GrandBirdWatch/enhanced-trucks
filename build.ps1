@@ -24,6 +24,12 @@ try {
     if ($LASTEXITCODE) { throw 'VT switch test compilation failed' }
     & .\build\TransportSwitchTest.exe
     if ($LASTEXITCODE) { throw 'VT switch tests failed' }
+    foreach ($test in 'shop-tab','shop-workshop','shop-parts','shop-observe','shop-width','shop-trim','shop-engine') {
+        & $Zig @pluginFlags -O1 "tests\$test.cpp" -o "build\$test.exe"
+        if ($LASTEXITCODE) { throw "$test compilation failed" }
+        & ".\build\$test.exe"
+        if ($LASTEXITCODE) { throw "$test failed" }
+    }
     & $Zig @pluginFlags -O1 tests\offline.cpp -o build\offline.exe
     if ($LASTEXITCODE) { throw 'Enhanced Trucks test compilation failed' }
     & .\build\offline.exe

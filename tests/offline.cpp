@@ -70,21 +70,41 @@ int readParts(Entity h, uint32_t *ids, int cap) {
 }
 char lastMessage[256];
 V origin, rot, carAt, probeStart;
-bool shapedBed;
+Entity rightPlate{77};
+V rightOrigin{};
+bool rightPresent{}, rightCollision{}, failRight{}, missRight{};
+bool shapedBed, shopRoof;
 alignas(64) unsigned char poses[48 + 96 * 4 + 4 * 4 + 4]{}, alt[sizeof poses]{}, rigHeader[0x1e0]{},
     altHeader[0x1e0]{};
 bool alternate{};
+constexpr int gearCount = 124;
+alignas(64) unsigned char gear[48 + 100*gearCount + 16]{}, gearHeader[0x1e0]{};
+bool gearTest{};
 bool bindPose(Entity h, unsigned char *&rig, unsigned char *&data, int &total, int &mapped) {
     assert(h == truck || h == car);
     rig = (alternate || h == car) ? altHeader : rigHeader;
     data = (alternate || h == car) ? alt : poses;
     total = mapped = 4;
+    if (gearTest && h == car) {
+        rig = gearHeader;
+        data = gear;
+        total = mapped = gearCount;
+    }
     memcpy(rig, &data, sizeof data);
     memcpy(rig + 0x1d4, &total, 4);
     memcpy(rig + 0x1d8, &mapped, 4);
     return true;
 }
 BOOL readPose(const void *p, void *outp, size_t n) {
+    if (gearTest) {
+        auto inside = [&](auto &a) {
+            return uintptr_t(p) >= uintptr_t(a) && uintptr_t(p)+n <= uintptr_t(a)+sizeof a;
+        };
+        if (inside(gear) || inside(gearHeader)) {
+            memcpy(outp,p,n);
+            return true;
+        }
+    }
     auto start = alternate ? alt : poses;
     assert(p >= start && static_cast<const unsigned char *>(p) + n <= start + sizeof poses);
     memcpy(outp, p, n);
@@ -124,6 +144,15 @@ void notify(const char *msg) {
 BOOL spawn(uint64_t key, V p, Entity *h) {
     assert(key == 0xe402052cd5382ef2ull);
     ++spawns;
+    if (present) {
+        if (failRight)
+            return FALSE;
+        assert(!rightPresent);
+        *h = rightPlate;
+        rightOrigin = p;
+        rightPresent = true;
+        return TRUE;
+    }
     present = true;
     origin = p;
     *h = sheet;
@@ -291,6 +320,11 @@ uint64_t *invoke() {
         hoodAngle = fn == 0x5B98DBEDAAF31C6Dull ? 1.f : 0.f;
         return out;
     case 0x3893EDB145357016ull:
+        if (h == car && gearTest) {
+            for (int i=0; i<122; ++i)
+                if (mule::excavatorTracks::name(i,true) == arg<unsigned>(2)) return result(i+1);
+            return result(-1);
+        }
         assert(h == truck);
         if (mule::largeCarrier(truckModel))
             return result(!largeBones ? -1 : arg<unsigned>(2) == 0x2fbe4a6fu ? 0
@@ -386,11 +420,11 @@ uint64_t *invoke() {
     case 0x9C8175D8D69C4A3Eull:
         return result(h == driver ? ped : Entity{});
     case 0xD1F0E9882BD42914ull:
-        return result(h.valid() && (h != sheet || present));
+        return result(h.valid() && (h != sheet || present) && (h != rightPlate || rightPresent));
     case 0x6DEF2C9A2589560Cull:
         if (h == secondTruck)
             return result(mule::MB210);
-        return result(h == truck ? truckModel : h == sheet ? mule::Steel : carModel);
+        return result(h == truck ? truckModel : (h == sheet || h == rightPlate) ? mule::Steel : carModel);
     case 0x75A99B7EA928EC77ull:
         return result(h == car && (attached || rigid) ? truck : Entity{});
     case 0xA03313B33C26950Bull:
@@ -433,7 +467,8 @@ uint64_t *invoke() {
         }
         if (h == car)
             return result(world(carAt, yaw));
-        assert(h == sheet);
+        assert(h == sheet || h == rightPlate);
+        auto origin = h == sheet ? fake::origin : rightOrigin;
         float x = p.x * cosf(rot.y) + p.z * sinf(rot.y);
         float zr = -p.x * sinf(rot.y) + p.z * cosf(rot.y);
         float y = p.y * cosf(rot.x) - zr * sinf(rot.x), z = p.y * sinf(rot.x) + zr * cosf(rot.x);
@@ -479,6 +514,12 @@ uint64_t *invoke() {
             arg<V *>(2)->z = landingZ + camber * probeStart.x;
             return result(2);
         }
+        if (shopRoof && probeStart.z > 4.6f) {
+            *arg<int *>(1) = 1;
+            *arg<Entity *>(4) = {};
+            arg<V *>(2)->z = .8f + 4.19f;
+            return result(2);
+        }
         if (seatedProbeTest && driver == truck && (ignoreDriver || fabsf(probeStart.x) < .15f))
             return result(2);
         if (oldSupport && present && collision && !ignoreSheet && probeStart.y < -3.5f) {
@@ -494,7 +535,10 @@ uint64_t *invoke() {
                 -(probeStart.x - origin.x) * sinf(rot.z) + (probeStart.y - origin.y) * cosf(rot.z);
             assert(fabsf(ahead / cosf(rot.x)) < 3.36f);
             *arg<int *>(1) = 1;
-            *arg<Entity *>(4) = onSurface && !ignoreCar ? car : sheet;
+            const bool right = rightPresent && rightCollision && probeStart.x > 0;
+            if (right && missRight)
+                return result(2);
+            *arg<Entity *>(4) = onSurface && !ignoreCar ? car : (right ? rightPlate : sheet);
             arg<V *>(2)->z =
                 origin.z + ahead * tanf(rot.x) + .045f / cosf(rot.x) + (onSurface ? 1.f : 0.f);
             return result(2);
@@ -534,7 +578,7 @@ uint64_t *invoke() {
         rot = arg<V>(2);
         return out;
     case 0x53E25C7ADC65CCAEull:
-        origin = arg<V>(2);
+        (h == rightPlate ? rightOrigin : origin) = arg<V>(2);
         return out;
     case vise::natives::ENTITY::IS_ENTITY_STATIC:
         assert(h == car && mule::trackedModel(carModel));
@@ -549,30 +593,36 @@ uint64_t *invoke() {
             trackCollisionOff = !args[2];
             return out;
         }
-        assert(h == sheet);
-        collision = args[2];
+        assert(h == sheet || h == rightPlate);
+        (h == sheet ? collision : rightCollision) = args[2];
         return out;
     case 0x37B27ED0E86B4B03ull:
-        assert(h == sheet);
+        assert(h == sheet || h == rightPlate);
         sheetVisible = args[2];
         return out;
     case 0xE2618458F20896D4ull:
-        assert(h == sheet && !args[2]);
+        assert((h == sheet || h == rightPlate) && !args[2]);
         transparent = true;
         return out;
     case 0xB050D415E44AFE9Dull:
         assert(h == sheet);
         return result(transparent ? 0 : 255);
     case 0x294E68AB82610485ull:
-        assert(h == sheet);
+        assert(h == sheet || h == rightPlate);
         return out;
     case 0x7DDC3C721FC840F9ull:
-        assert(h == sheet || (h == car && rigid && args[4] &&
+        assert(h == sheet || h == rightPlate || (h == car && rigid && args[4] &&
                (arg<Entity>(2) == truck || arg<Entity>(2) == sheet)));
         return out;
     case 0xF0BA562555D0522Cull:
-        return result(h == car ? trackCollisionOff : !collision);
+        return result(h == car ? trackCollisionOff : h == rightPlate ? !rightCollision : !collision);
     case 0x78DD3D9C6CE6EBD9ull:
+        if (*arg<Entity *>(0) == rightPlate) {
+            assert(rightPresent && !rightCollision);
+            rightPresent = false;
+            ++deletes;
+            return out;
+        }
         assert(*arg<Entity *>(0) == sheet);
         present = false;
         ++deletes;
@@ -1654,6 +1704,20 @@ static void testBasketOperator() {
     assert(entry.poll(hingeTruck,raised.p,true,.1f));
     entry.hide();
     assert(ui.created==8 && ui.removed==8 && ui.worldCreated==ui.worldRemoved);
+    ui = {};
+    DiggerRelease release{};
+    ui.done = true;
+    assert(!release.poll(true,.016f));
+    assert(ui.keys[1]==handbrake && ui.labels[1]==0xa60aa1fa && ui.holdMs==800);
+    ui.done = false;
+    assert(!release.poll(false,.016f) && !release.poll(true,.016f));
+    ui.done = true;
+    assert(release.poll(true,.016f));
+    release.clear();
+    assert(!release.poll(true,.016f));
+    release.clear();
+    assert(ui.created==2 && ui.removed==2 && !ui.worldCreated);
+    puts("PASS B3000 native release prompt, initial hold, focus loss, no D-pad action");
     puts("PASS basket hinge world action, native HUD fallback and hold across a moving hinge");
     game::host = saved;
     puts("PASS basket native HUD registration, modifier labels, rotation and cleanup");
@@ -2856,6 +2920,189 @@ int main() {
     puts("PASS MB2-10 reload, occupied and visible sheet guards, 41 cm false road reading and steel stow");
 
     groundBias = 0;
+    driver = truck;
+    velocity = 1;
+    assert(!deckWidth::fit(truck, true));
+    velocity = 0;
+    transport::mission::testAssignment = truck;
+    assert(!deckWidth::fit(truck, true));
+    transport::mission::testAssignment = {};
+    driver = {};
+    assert(!deckWidth::fit(truck, true));
+    driver = truck;
+    shopRoof = true;
+    bedId=MBWideTransport;
+    assert(transporter(truck) && isBed(MB210,bedId) && !isBed(Benson,bedId));
+    assert(cargoTracker::carrierBed(MB210,bedId) && !cargoTracker::carrierBed(Benson,bedId));
+    for(int i=0;i<5;++i) {
+        bedId=MBWideTransport;
+        deckWidth::followItem(truck);
+        assert(deckWidth::wide(truck) && deckWidth::fromItem && !deckWidth::wide(secondTruck));
+        bedId=i%2 ? 0x1C20A854u : MBTransport;
+        deckWidth::followItem(truck);
+        assert(!deckWidth::wide(truck));
+    }
+    puts("PASS native fitted wide deck, repeat preview, stock and fixed rollback");
+    assert(deckWidth::fit(truck, true) && deckWidth::fit(truck, true));
+    shopRoof = false;
+    auto &priorView = deckWidth::parkedView;
+    auto transfer = deckReload::record(100,truck,priorView.key,uintptr_t(priorView.initial.vehicle),uintptr_t(priorView.initial.rig));
+    deckWidth::clear();
+    assert(!deckWidth::resume(transfer,truck,99) && !deckWidth::resume(transfer,truck,10101));
+    assert(!deckWidth::resume(transfer,secondTruck,200));
+    for (int field = 0; field < 4; ++field) {
+        auto other = transfer;
+        if (!field) ++other.model;
+        if (field == 1) ++other.rig;
+        if (field == 2) ++other.vehicle;
+        if (field == 3) ++other.format;
+        assert(!deckWidth::resume(other,truck,200) && !deckWidth::wide(truck));
+    }
+    velocity = 1;
+    assert(!deckWidth::resume(transfer,truck,200));
+    velocity = 0;
+    assert(deckWidth::resume(transfer,truck,201) && !deckWidth::resume(transfer,truck,202));
+    puts("PASS deck reload: exact driver, model, rig, instance, parked, time, schema, duplicate guard");
+    assert(deckWidth::wide(truck) && !deckWidth::wide(secondTruck));
+    deckDraw::palette(rigHeader, outPoses, 3, ids);
+    assert(fabsf(outPoses[0].scale.x * 2.75f - 3.8f) < .001f);
+    assert(outPoses[1].scale.x == 1.f && !memcmp(&mbBase, poses + 48*6, 48));
+    failRight = true;
+    preview.toggle(truck, r, load, true);
+    runDeck(2);
+    assert(!preview.active() && !present && !rightPresent && !collision);
+    failRight = false;
+    missRight = true;
+    preview.toggle(truck, r, load, true);
+    deckWidth::maintain(1000);
+    runDeck(75);
+    assert(preview.active() && preview.support.verified && !preview.rightSupport.verified);
+    assert(!deckWidth::fit(truck, false));
+    missRight = false;
+    runDeck(10);
+    assert(preview.rightSupport.verified && rightPresent && rightCollision);
+    assert(fabsf(rightOrigin.x - origin.x - 1.06f) < .001f);
+    assert(fabsf(rightOrigin.z - origin.z) < .001f);
+    assert(fabsf(preview.lowered.supportX + .53f) < .001f);
+    assert(fabsf(preview.contact.spec.width - 2.07273f) < .001f);
+    driver = car;
+    carModel = Excavator;
+    carLength = 9.08f;
+    carWidth = 3.40f;
+    // Reproduce the actual failed forward approach. Height 1.06 m,
+    // x -0.08 m, fromRear 3.63 m, cos 0.999. The left prop is off-centre.
+    carYaw = acosf(.999f);
+    driveOntoBed(-1, .52f);
+    runDeck(5);
+    auto at = point(sheet, preview.lowered.rear + 3.63f, .53f - .08f - .0625f, 1.105f);
+    carAt = {at.x, at.y, at.z - .8f};
+    carSpeed = .02f;
+    runDeck(4);
+    assert(!rigid && preview.lowered.settlingExcavator == car);
+    driver = {};
+    runDeck(22);
+    assert(rigid && connected(load) && load.confirmed && !load.mount.reverse);
+    assert(fabsf(load.mount.home.y + 3.1067f) < .002f);
+    gearTest = true;
+    auto map = gear + 48 + 96*gearCount;
+    auto posesAt = gear + 48*(1+gearCount);
+    for (short j=0; j<gearCount; ++j) {
+        short slot = gearCount-1-j;
+        memcpy(map+2*j,&slot,2);
+        Pose p{};
+        p.q._w = 1;
+        p.p.y = .01f * j;
+        p.scale = {1,1,1};
+        memcpy(posesAt+48*slot,&p,48);
+    }
+    load.mount.treadCheck = 0;
+    excavatorTracks::update(load,.05f);
+    auto active = deckDraw::selectionFor(load.mount.treadOwner,nullptr);
+    assert(active.treads && active.treads->used == 122);
+    for (int i=0; i<gearCount; ++i) {
+        float delta = 2.5f;
+        memcpy(posesAt+48*i+20,&delta,4);
+    }
+    auto scratch = deckDraw::stage(gearHeader,nullptr,0,true);
+    assert(scratch);
+    for (int i=0; i<gearCount; ++i) {
+        int offset = int(posesAt-gear)+48*(gearCount-1-i)+20;
+        float expected = i>0 && i<=122 ? .01f*i : 2.5f;
+        assert(deckDraw::field<float>(scratch->buffer+offset)==expected);
+        assert(deckDraw::field<float>(gear+offset)==2.5f);
+    }
+    scratch->busy.clear();
+    short duplicate = gearCount-2;
+    memcpy(map+4,&duplicate,2);
+    PoseView view{};
+    deckDraw::Treads invalidTreads{};
+    assert(view.bind(car) && !excavatorTracks::sample(car,view,invalidTreads));
+    gearTest = false;
+    puts("PASS B3000 100 links + 22 wheels frozen only in private palette, remapped slots and duplicate rejection");
+    driver = truck;
+    onSurface = true;
+    preview.toggle(truck, r, load, true);
+    assert(preview.closing);
+    onSurface = false;
+    runDeck(75);
+    assert(!preview.active() && rigid && !present && !rightPresent);
+    preview.toggle(truck, r, load, true);
+    runDeck(75);
+    driver = car;
+    trackControl();
+    runDeck(50);
+    assert(!rigid && !load.car.valid() && preview.lowered.blocked == car);
+    driver = truck;
+    onSurface = true;
+    preview.toggle(truck, r, load, true);
+    assert(!preview.closing && preview.active());
+    onSurface = false;
+    driver = car;
+    carSpeed = 0;
+    puts("PASS B3000 forward arrival, early exit, verified stow, intentional release and loose load veto");
+    carYaw = 3.14159265f;
+    driveOntoBed(-1, .53f);
+    runDeck(5);
+    driveOntoBed(3.46f, .53f);
+    runDeck(30);
+    assert(rigid && connected(load) && load.confirmed && load.mount.reverse);
+    assert(fabsf(load.mount.home.x) < .001f && fabsf(load.mount.home.y + 2.7507f) < .002f);
+    driver = truck;
+    preview.toggle(truck, r, load, true);
+    runDeck(75);
+    deckWidth::maintain(2000);
+    assert(!preview.active() && !rightPresent && !present && !rightCollision && rigid);
+    assert(!deckWidth::fit(truck, false));
+    assert(deckDraw::selectionFor(rigHeader, nullptr).spec.lateralScale > 1.37f);
+    preview.toggle(truck, r, load, true);
+    runDeck(75);
+    assert(preview.active() && rightPresent && rigid);
+    driver = car;
+    trackControl();
+    runDeck(50);
+    assert(!rigid && !load.car.valid() && !trackStatic && !trackCollisionOff);
+    driver = truck;
+    preview.toggle(truck, r, load, true);
+    runDeck(75);
+    assert(!rightPresent && !present && deckWidth::fit(truck, false));
+    assert(!deckWidth::wide(truck) && !deckDraw::hasSelections.load());
+    assert(deckWidth::fit(truck, true));
+    largeBones = false;
+    bedId = 0x1c20a854;
+    deckWidth::maintain(4000);
+    assert(!deckDraw::hasSelections.load());
+    largeBones = true;
+    bedId = MBTransport;
+    deckWidth::maintain(4400);
+    assert(deckWidth::wide(truck) && deckDraw::hasSelections.load());
+    largeBones = false;
+    bedId = 0x1c20a854;
+    deckWidth::maintain(4700);
+    deckWidth::maintain(6800);
+    assert(!deckWidth::wide(truck) && !deckDraw::hasSelections.load());
+    largeBones = true;
+    bedId = MBTransport;
+    puts("PASS wide bed single target, 3.80m render copy, two supports, partial failure, B3000 lock/stow/release and stock restore");
     carModel = Bulldozer;
     carWidth = 3.81f;
     carLength = 6.61f;

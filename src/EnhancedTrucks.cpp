@@ -6,10 +6,15 @@
 #include "../common/World.h"
 #include "../common/GameText.h"
 #include "CarrierAccess.h"
+#include "DeckReload.h"
 #include "MuleSettings.h"
 #include "../transport/TransportMission.h"
 #ifndef MULE_TEST
 #include "SteelSpawn.h"
+#include <vise/game_ui.hpp>
+#include "shop/Tab.h"
+#include "shop/Observe.h"
+#include "shop/FactoryBeds.h"
 #endif
 #include <math.h>
 #include <stdio.h>
@@ -18,6 +23,7 @@
 #include <algorithm>
 #include <atomic>
 #include <list>
+#include <memory>
 
 namespace mule {
 using namespace ENTITY;
@@ -28,6 +34,10 @@ constexpr uint64_t Benson = 0xB1AABBE379E6C06Bull;
 constexpr uint64_t MB210 = 0x449A8943A9DA8B26ull;
 constexpr uint64_t Biff = 0xDDEF8843112B2F92ull, Rubble = 0xA8E5B3B75595F855ull;
 constexpr uint64_t D7700 = 0x81641535832FBD74ull, Yankee = 0x3F0D910B190DB6FCull;
+constexpr uint32_t MBWideTransport = 0xFFFFF3D8u;
+#ifndef MULE_TEST
+static_assert(MBWideTransport==etshop::carrier::wideId);
+#endif
 constexpr uint32_t BensonTransport = 0xe5ad64b7, MBTransport = 0x09c65b81;
 struct CarrierModel {
     uint64_t key;
@@ -65,13 +75,16 @@ struct Ramp {
     float since, scan, still, direction, latchLog;
     bool joint, fallback, retryReverse, muleCarrier;
     int lipCm = -65, heightCm = 0;
+    float supportX{};
+    Entity settlingExcavator{};
 };
 static bool carrierRamp(const Ramp &r) {
     return r.key == Mule ? r.muleCarrier : carrierModel(r.key);
 }
 constexpr uint64_t Bulldozer = 0xdb4399e43a1c19deull;
+constexpr uint64_t Excavator = 0xc5d7b9cd1ca9d5deull;
 static bool trackedModel(uint64_t key) {
-    return key == Bulldozer || key == 0xc5d7b9cd1ca9d5deull || // B3000 excavator
+    return key == Bulldozer || key == Excavator || // B3000 excavator
            key == 0x833f7939ecb6a4e3ull; // Rhino
 }
 struct TrackMount {
@@ -79,7 +92,9 @@ struct TrackMount {
     V home{}, offset{};
     float pitch{};
     bool isolated{}, restoreDynamics{}, restoreCollision{}, collisionOff{};
-    float repairDelay{};
+    float repairDelay{}, treadCheck{};
+    unsigned char *treadOwner{};
+    bool measured{}, warned{};
 };
 struct Cargo {
     Entity truck, car;
@@ -97,6 +112,7 @@ static Entity cargoOwner(Entity car);
 static const Cargo *cargoFor(Entity h);
 static const Ramp *steelFor(Entity h);
 static bool slideActive(Entity h);
+namespace deckWidth { static bool wide(Entity h); }
 static bool transporter(Entity h);
 static float carrierDeckShift(Entity h, uint64_t key);
 static float carrierRear(Entity h, uint64_t key);
@@ -147,6 +163,7 @@ static Parts bedList(uint64_t key) {
     return key != Mule && carrierModel(key) ? list(bensonBeds) : list(beds);
 }
 static bool isBed(uint64_t key, uint32_t id) {
+    if (id==MBWideTransport && largeCarrier(key)) return true;
     if (key != Mule && carrierModel(key) && knownSlot(truckbedIds, id))
         return true;
     for (auto part : bedList(key))
@@ -952,6 +969,14 @@ static void latch(float dt, Ramp &ramp, Cargo &load, Entity slope = {}) {
     float elapsed = ramp.scan;
     ramp.scan = 0;
     Entity car = driven();
+    // Finish only the player's own pending B3000 latch if they dismount
+    // during the stationary dwell. Never re-arm an explicit unhook.
+    const Entity pending = ramp.settlingExcavator;
+    ramp.settlingExcavator = {};
+    if (!car.valid() && pending.valid() && ramp.supportX && slope.valid() &&
+        pending == ramp.approaching && pending != ramp.blocked && same(pending, Excavator) &&
+        !alive(VEHICLE::GET_DRIVER_OF_VEHICLE(pending)))
+        car = pending;
     if (!car.valid() || car == ramp.truck || cargoOwner(car).valid()) {
         ramp.still = 0;
         return;
@@ -960,7 +985,7 @@ static void latch(float dt, Ramp &ramp, Cargo &load, Entity slope = {}) {
     // the native trailer transaction below are shared with the fixed bed.
     V p = relative(slope.valid() ? slope : ramp.truck, car);
     if (slope.valid())
-        p.x += .0625f;
+        p.x += .0625f + ramp.supportX;
     float along = p.y - ramp.rear;
     bool longBed = carrierRamp(ramp);
     ramp.latchLog = fmaxf(0, ramp.latchLog - elapsed);
@@ -1008,8 +1033,11 @@ static void latch(float dt, Ramp &ramp, Cargo &load, Entity slope = {}) {
         return;
     }
     ramp.still += elapsed;
-    if (ramp.still < (longBed ? .55f : .80f))
+    if (ramp.still < (longBed ? .55f : .80f)) {
+        if (movingDeck && ramp.supportX && same(car, Excavator))
+            ramp.settlingExcavator = car;
         return;
+    }
     ramp.still = 0;
     uint64_t key = model(car);
     if (longBed && trackedModel(key) && (movingDeck || transporter(ramp.truck)))
@@ -1271,7 +1299,7 @@ struct NativePrompt {
             text = leverLabel(lower, hood);
         auto key = model(truck);
         V offset = forklift ? relative(truck, PLAYER::PLAYER_PED_ID())
-                   : hood ? hoodPoint(key) : V{(left ? -1 : 1) * leverX(key),
+                   : hood ? hoodPoint(key) : V{(left ? -1 : 1) * (site == Station::Deck && deckWidth::wide(truck) ? 2.10f : leverX(key)),
                                   site == Station::Deck ? deckControlY(truck, key) : sideControlY(truck, key), 0.f};
         // Standalone world action, local to a vehicle. The game owns the button glyph.
         int action =
@@ -1395,10 +1423,10 @@ struct DeckGuard {
 } deckGuard;
 
 #include "BensonMotion.inc"
-#include "TrackedCargo.inc"
 #include "ObjectCargo.inc"
 #include "ForkliftCargo.inc"
 #include "BasketControl.inc"
+#include "TrackedCargo.inc"
 #include "CargoTracker.inc"
 #include "BensonLever.inc"
 #include "BensonDock.inc"
@@ -1427,6 +1455,10 @@ bool canAcceptCargo(Entity truck) {
 }
 
 Footprint loadedFootprint(Entity truck, uint64_t truckModel, Footprint body) {
+    if (deckWidth::wide(truck)) {
+        body.left = std::min(body.left, -2.10f);
+        body.right = std::max(body.right, 2.10f);
+    }
     const auto *state = findVehicle(truck);
     if (!state || (!state->deck.active() && state->steel.mode == Idle))
         return body;
@@ -1519,6 +1551,11 @@ static int workshopAccess(Entity h, unsigned op) {
         workshopTruck = h;
     return 1;
 }
+
+#include "DeckWidth.inc"
+#ifndef MULE_TEST
+#include "shop/Workshop.inc"
+#endif
 
 static void operateDeck(Entity truck) {
     auto &state = trackVehicle(truck);
@@ -1701,6 +1738,7 @@ static void startModules() {
         deckWarning::localBeep::load(L"plugins\\MuleRamp-assets\\ramp-warning.wav");
     deckWarning::install();
     transport::mission::install();
+    deckShop::start();
 }
 
 static void stopModules() {
@@ -1733,6 +1771,7 @@ static void run() {
     if (running)
         startModules();
     logLine("Enhanced Trucks 0.9.67 ready. Ramp warning uses the VISE root.");
+    logLine("DeckWidth debug 12 ready. Large carrier 2.75 / 3.80 m.");
     workshopOnline = true;
     logLine("Enhanced Trucks: SprayGate workshop bridge v1 ready.");
     uint64_t last = GetTickCount64();
@@ -1764,6 +1803,8 @@ static void run() {
             checkIn = 0;
             logLine("Enhanced Trucks: modules enabled.");
         }
+        deckWidth::tick(running, now);
+        if (running) deckShop::tick(now,deckWidth::driver);
         debugMenu::tick();
         steelSpawn::drain();
         if (!running) {
@@ -1827,6 +1868,8 @@ static void run() {
     }
 }
 static void cleanup() {
+    deckShop::stop();
+    deckWidth::clear();
     deckWarning::localBeep::unload();
     basket::cabUpper.clear();
     basket::station.reset();
@@ -1870,8 +1913,10 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info) {
     return game::start(host, info, "Enhanced Trucks", "0.9.67", {game::script<mule::run>}, mule::keyboard);
 }
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1 *) {
+    mule::deckWidth::retire();
     mule::workshopOnline = false;
     mule::debugMenu::detach();
+    mule::deckShop::stop();
     game::host = nullptr; // VISE no longer permits native calls.
     mule::cleanup();
 }

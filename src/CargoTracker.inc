@@ -23,7 +23,7 @@ static thread_local uint32_t statusVehicle;
 #endif
 
 static bool carrierBed(uint64_t modelKey, uint32_t bed) {
-    return bed && bed == carrierPart(modelKey);
+    return bed && (bed == carrierPart(modelKey) || (bed==MBWideTransport && largeCarrier(modelKey)));
 }
 
 #ifdef MULE_TEST

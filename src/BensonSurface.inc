@@ -1,7 +1,8 @@
-// A single hidden copy of the proven steel prop carries the tyres. Keep it
+// Each hidden steel prop carries one or both tracks. Keep it
 // separate from r.plate, which belongs to the original visible tail ramp.
 struct DeckSurface {
     Entity sheet{};
+    float offset{};
     V lastFoot{}, axis{};
     float pitch{}, check{}, rebuildDelay{};
     int attempts{};
@@ -28,7 +29,7 @@ struct DeckSurface {
         if (!same(sheet, Steel))
             return false;
         for (float y : {-3.65f, -2.f, -.45f, .9f}) {
-            for (float x : {-.66f, .66f}) {
+            for (float x : {offset ? -.98f : -.66f, offset ? .98f : .66f}) {
                 auto h = verticalHit(surfacePoint(sheet, y, x), truck, truck);
                 if (h.entity != sheet && h.entity != secured && alive(h.entity) &&
                     IS_ENTITY_A_VEHICLE(h.entity))
@@ -83,8 +84,8 @@ struct DeckSurface {
         pitch = motionPitch + (landingPitch - motionPitch) * settled;
         float bank = -asinf(right.z / cosf(pitch));
         float heading = atan2f(right.y, right.x) - atan2f(sinf(pitch) * sinf(bank), cosf(bank));
-        float dx = .0625f * cosf(bank);
-        float dz = -.0625f * sinf(bank);
+        float dx = (.0625f + offset) * cosf(bank);
+        float dz = -(.0625f + offset) * sinf(bank);
         float dy = -toeY * cosf(pitch) - dz * sinf(pitch);
         V center{foot.x + cosf(heading) * dx - sinf(heading) * dy,
                  foot.y + sinf(heading) * dx + cosf(heading) * dy,
@@ -98,7 +99,7 @@ struct DeckSurface {
         lastProgress = progress;
         axis = right;
         if (first) {
-            V got = point(sheet, toeY, -.0625f, 0);
+            V got = point(sheet, toeY, -.0625f - offset, 0);
             if (!(DeckContact::separation(foot, got) < .025f))
                 return false;
             enable(load, truck);
@@ -110,7 +111,7 @@ struct DeckSurface {
         return enabled;
     }
     bool update(const Cargo &load, Entity truck, V base, float dt, float tilt, float progress,
-                const DeckSpec &spec) {
+                const DeckSpec &spec, float shift = 0) {
         rebuildDelay = fmaxf(0.f, rebuildDelay - dt);
         if (!same(sheet, Steel)) {
             if (sheet.valid()) {
@@ -135,6 +136,7 @@ struct DeckSurface {
             check = .16f;
             rebuildDelay = 1.f;
         }
+        offset = shift;
         if (!place(load, truck, base, tilt, progress, spec))
             return false;
         if (load.truck == truck && load.car.valid() && connected(load))
@@ -152,7 +154,9 @@ struct DeckSurface {
         }
         check = .25f;
         int hits = 0, blocked = 0;
-        for (float x : {-.78f, .78f}) {
+        // Check each outer track independently, outside the overlapping area.
+        for (float x : {offset ? copysignf(.55f, offset) : -.78f,
+                        offset ? copysignf(1.19f, offset) : .78f}) {
             for (float y : {-3.94f, -3.55f, -1.85f, .45f}) {
                 V want = surfacePoint(sheet, y, x);
                 auto h = verticalHit(want, truck, truck);
@@ -168,7 +172,7 @@ struct DeckSurface {
         if (attempts < 6)
             ++attempts;
         char line[112];
-        snprintf(line, sizeof line, "Benson surface: wheel probes %d/8", hits);
+        snprintf(line, sizeof line, "Benson surface: wheel probes %d/8 offset=%.2f", hits, offset);
         if (attempts <= 5 || hits == 8)
             logLine(line);
         if (hits == 8) {

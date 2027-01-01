@@ -76,7 +76,7 @@ static bool transporter(Entity h) {
     for (int i = 0; i < n; ++i) {
         if (isCargo(key, parts[i]))
             return false;
-        found |= parts[i] == expected;
+        found |= parts[i] == expected || (expected==MBTransport && parts[i]==MBWideTransport);
     }
     // Spawned builds can omit shared parts from the reported preset.
     if (key == MB210 && !found)
@@ -116,7 +116,15 @@ static bool canRollDeck(Entity h, const Ramp &steel, const Cargo &load,
         // All samples are behind the cab. Excluding the seated player can
         // also exclude the truck. Ignore only the verified native load.
         V at = point(h, y);
-        Hit a = verticalHit(at, h, secured, !cab);
+        // Some mod shops have a roof at +4.19 m. Retry below that
+        // ceiling only for a high world hit. Never skip an entity.
+        auto sample = [&](V start, Entity ignore, bool skip) {
+            auto hit = verticalHit(start, h, ignore, skip);
+            if (!hit.entity.valid() && hit.z - start.z > 3.8f)
+                hit = verticalHit(start, h, ignore, skip, 3.5f);
+            return hit;
+        };
+        Hit a = sample(at, secured, !cab);
         // A passive lever check must see through the previous plugin's
         // transparent support without removing anything on approach.
         if (!secured.valid() && !a.truck && staleSupport(h, a.entity))
@@ -138,7 +146,7 @@ static bool canRollDeck(Entity h, const Ramp &steel, const Cargo &load,
         bool clear = a.truck || !a.entity.valid();
         for (float x : {-.76f, .76f}) {
             V lane = point(h, y, x);
-            clear = clear && deckHit(verticalHit(lane, h, secured, false), lane);
+            clear = clear && deckHit(sample(lane, secured, false), lane);
         }
         if (cab) {
             char line[160];
@@ -167,7 +175,21 @@ static float ease(float x) {
 struct DeckSpec {
     float originY, hinge, slotY, slotZ, hook, lip, bottom, width, railY, railZ;
     uint32_t bone, frame;
+    float lateralScale = 1.f;
+    float supportOffset{};
 };
+namespace deckWidth {
+// Measured stock plate 2.75 m. B3000 track bounds span 3.40 m.
+// The existing temporary steel surface is 2.74 m wide, centred at local X -0.0625.
+constexpr float net = 3.80f;
+static Entity owner{};
+static bool wide(Entity h) { return owner.valid() && owner == h; }
+static void widen(DeckSpec &spec) {
+    spec.lateralScale = net / 2.75f;
+    spec.width = 1.5f * spec.lateralScale;
+    spec.supportOffset = (net - 2.74f) * .5f;
+}
+} // namespace deckWidth
 constexpr DeckSpec standardBed{-3.464f, .43f, .782f, .536f, 2.846f, -1.913f, .4454f, 1.10f,
                                -1.295f, .354f, 0x3122409cu, 0x853ffa95u};
 constexpr DeckSpec largeBed{-4.256f, .55f, 1.7118f, .6698f, 4.6056f, -1.951f, .6341f, 1.50f,
@@ -318,7 +340,7 @@ struct DeckPreview {
     uint64_t key{};
     DeckSpec spec = standardBed;
     DeckContact contact{};
-    DeckSurface support{};
+    DeckSurface support{}, rightSupport{};
     Ramp lowered{};
     float progress{}, recheck{};
     bool closing{};
@@ -362,8 +384,11 @@ struct DeckPreview {
                 return false;
             // Tolerate floating point noise from the animation update.
             auto d = a.rest.p;
-            if (!(fabsf(live.p.x - d.x) < .005f && fabsf(live.p.y - d.y) < .005f &&
-                  fabsf(live.p.z - d.z) < .005f) ||
+            // In the stowed view suspension motion is live. Only enforce the
+            // captured 5 mm tolerance while the slide owns the pose.
+            const float tolerance = spec.supportOffset && progress == 0 ? .35f : .005f;
+            if (!(fabsf(live.p.x - d.x) < tolerance && fabsf(live.p.y - d.y) < tolerance &&
+                  fabsf(live.p.z - d.z) < tolerance) ||
                 (!j && !upright(live, spec)))
                 return false;
             next.bone[j] = a.bone;
@@ -380,6 +405,8 @@ struct DeckPreview {
         key = model(h);
         const bool large = largeCarrier(key);
         spec = large ? largeBed : standardBed;
+        if (large && deckWidth::wide(h))
+            deckWidth::widen(spec);
         Pose base{};
         if (!originalCarrier(key) && !fittedDeckPose(initial, h, spec, base))
             return false;
@@ -444,6 +471,7 @@ struct DeckPreview {
         pins.restore(load, truck, initial.vehicle);
         deckDraw::forget(initial.vehicle, initial.rig);
         support.remove();
+        rightSupport.remove();
         if (active()) {
             char line[112];
             snprintf(line, sizeof line, "released, swaps=%d progress=%.2f", swaps, progress);
@@ -467,7 +495,7 @@ struct DeckPreview {
                     logLine("Benson: waiting for native cargo confirmation.");
                     return;
                 }
-                if (support.occupied(truck, load.car)) {
+                if (support.occupied(truck, load.car) || rightSupport.occupied(truck, load.car)) {
                     logLine("Benson: clear the lowered bed before closing.");
                     return;
                 }
@@ -528,7 +556,11 @@ struct DeckPreview {
         if ((!contact.sampled || progress >= .45f) &&
             contact.update(truck, parts[0].rest.p, dt, progress))
             recheck = 0;
-        if (!support.update(load, truck, parts[0].rest.p, dt, contact.tilt, progress, spec)) {
+        const float side = spec.supportOffset;
+        if (!support.update(load, truck, parts[0].rest.p, dt, contact.tilt, progress, spec, -side) ||
+            (side && (!same(truck, key) ||
+                      !rightSupport.update(load, truck, parts[0].rest.p, dt, contact.tilt, progress, spec, side) ||
+                      rightSupport.sheet == support.sheet))) {
             logLine(support.sheet.valid() ? "Benson: could not position bed collision. Check the truck and ground."
                                        : "Benson: support sheet creation failed. See Enhanced Trucks steel in vise.log.");
             return stop(load);
@@ -549,7 +581,9 @@ struct DeckPreview {
                 deckDraw::report("extended, awaiting manual close");
             }
             lowered.rear = DeckSurface::toeY;
-            latch(dt, lowered, load, support.sheet);
+            lowered.supportX = -side;
+            if (!side || (support.verified && rightSupport.verified))
+                latch(dt, lowered, load, support.sheet);
         }
         if (load.mount.active) {
             if (load.confirmed && !load.mount.releasing)
@@ -593,7 +627,7 @@ static bool staleSupport(Entity truck, Entity sheet) {
     if (!same(sheet, Steel) || game::invoke<int>(vise::natives::ENTITY::GET_ENTITY_ALPHA, sheet) != 0)
         return false;
     for (const auto &state : vehicleStates)
-        if (state.deck.support.sheet == sheet || state.steel.plate == sheet)
+        if (state.deck.support.sheet == sheet || state.deck.rightSupport.sheet == sheet || state.steel.plate == sheet)
             return false;
     V local = relative(truck, sheet);
     return fabsf(local.x - .0625f) < .30f && local.y > -7.6f && local.y < -1.6f &&

@@ -7,6 +7,14 @@ constexpr size_t poseBytes(int n, int slots) {
     // Root, local and model transforms, two index maps and the dirty bitset.
     return 48 + 96 * slots + 4 * n + 4 * ((n + 31) / 32);
 }
+// Each locked excavator owns one immutable sample. The worker only
+// reads it and patches its private palette, never the simulation rig.
+struct Treads {
+    static constexpr int links = 100, capacity = links + 22;
+    int bone[capacity]{}, used{};
+    Pose pose[capacity]{};
+    mutable std::atomic<unsigned> passes{};
+};
 struct Selection {
     unsigned char *rig{};
     int total{}, count{}, used{};
@@ -16,12 +24,14 @@ struct Selection {
     unsigned char *vehicle{};
     float tilt = nominalTilt;
     DeckSpec spec = standardBed;
+    std::shared_ptr<const Treads> treads{};
 };
 static std::list<Selection> selections;
 static SRWLOCK lock = SRWLOCK_INIT;
 static std::atomic<bool> hasSelections{};
 static std::atomic<bool> hasMovingDeck{};
 static thread_local unsigned char *drawingVehicle;
+static std::atomic<unsigned> widePasses{};
 static std::atomic<unsigned> seen{}, drawn{}, rejected{}, panels{};
 static std::atomic<unsigned> vehicles{}, packets{}, full{}, copies{};
 static bool moving(const Selection &s) {
@@ -110,6 +120,25 @@ struct Scratch {
         bool included = false, deck = false;
         auto map = buffer + 48 + 96 * mapped;
         auto inherited = map + 4 * s.total;
+        if (s.treads) {
+            const auto &belt = *s.treads;
+            if (belt.used < Treads::links || belt.used > Treads::capacity)
+                return false;
+            bool touched = false;
+            for (int j = 0; j < belt.used; ++j) {
+                const int b = belt.bone[j];
+                if (b < 0 || b >= s.total)
+                    return false;
+                const int slot = field<short>(map + 2*b);
+                if (slot < 0 || slot >= mapped)
+                    continue; // this LOD inherits its parent
+                auto dst = buffer + 48 * (1 + mapped + slot);
+                memcpy(dst, &belt.pose[j], 32); // position and quaternion only
+                touched = true;
+            }
+            if (touched) ++belt.passes;
+            return touched;
+        }
         for (int j = 0; j < s.used; ++j) {
             int b = s.bone[j];
             if (b < 0 || b >= s.total)
@@ -125,6 +154,18 @@ struct Scratch {
             if (!j && !upright(p, s.spec))
                 return false;
             auto moved = roll(p, s.pivot, s.progress, s.tilt, s.spec);
+            if (s.spec.lateralScale != 1.f) {
+                // Move side markers with the panel. Leave their size, the frame,
+                // the live rig and the native tie-down transforms untouched.
+                if (!j) {
+                    if (!(fabsf(p.scale.x - 1.f) < .02f))
+                        return false;
+                    moved.scale.x *= s.spec.lateralScale;
+                    memcpy(dst + 32, &moved.scale.x, sizeof(float));
+                } else {
+                    moved.p.x = s.pivot.x + (p.p.x - s.pivot.x) * s.spec.lateralScale;
+                }
+            }
             memcpy(dst, &moved, 32);
             // With a valid animated slot, use its own transform instead of
             // falling back to the rigid parent in the render copy.
@@ -141,8 +182,11 @@ struct Scratch {
                     break;
                 }
         }
-        if (deck)
+        if (deck) {
             ++panels;
+            if (s.spec.lateralScale != 1.f)
+                ++widePasses;
+        }
         return included;
     }
 };
