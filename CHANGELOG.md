@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.67
+
+- Fixed the crash near the VT dispatcher by aligning both model bounds outputs (#1).
+- Hide experimental VT tasks, map markers, shortcuts and test payments by default, including for legacy settings.
+- Keep flatbed, forklift, loose cargo and basket handling together. Coordinate rear equipment changes with SprayGate and preserve older bundles when that workshop is unavailable.
+
 ## 0.9.66
 
 - Scan for all supported launchers and require an explicit choice and confirmation before installation or removal.
