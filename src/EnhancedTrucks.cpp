@@ -29,6 +29,7 @@ constexpr uint64_t MB210 = 0x449A8943A9DA8B26ull;
 constexpr uint64_t Biff = 0xDDEF8843112B2F92ull, Rubble = 0xA8E5B3B75595F855ull;
 constexpr uint64_t D7700 = 0x81641535832FBD74ull, Yankee = 0x3F0D910B190DB6FCull;
 constexpr uint32_t BensonTransport = 0xe5ad64b7, MBTransport = 0x09c65b81;
+constexpr uint32_t FoldingRampBed = 0xd546a57a; // Has its own folding ramps.
 struct CarrierModel {
     uint64_t key;
     uint32_t bed;
@@ -64,6 +65,8 @@ struct Ramp {
     float rear, road, bed, probe, pitch, progress, rest, travel, best;
     float since, scan, still, direction, latchLog;
     bool joint, fallback, retryReverse, muleCarrier;
+    bool boxed;      // The body has a roof. Measure its floor from below it.
+    float ceiling;   // Probe start above the anchor for a boxed body.
     int lipCm = -65, heightCm = 0;
 };
 static bool carrierRamp(const Ramp &r) {
@@ -80,6 +83,9 @@ struct TrackMount {
     float pitch{};
     bool isolated{}, restoreDynamics{}, restoreCollision{}, collisionOff{};
     float repairDelay{};
+    bool strapped{}; // Held by tieDown instead of the rigid attachment.
+    uint32_t strap[4]{};
+    float play{};
 };
 struct Cargo {
     Entity truck, car;
@@ -98,6 +104,8 @@ static const Cargo *cargoFor(Entity h);
 static const Ramp *steelFor(Entity h);
 static bool slideActive(Entity h);
 static bool transporter(Entity h);
+static bool slidingBed(Entity h);
+static bool foldingRampBed(Entity h);
 static float carrierDeckShift(Entity h, uint64_t key);
 static float carrierRear(Entity h, uint64_t key);
 static bool staleSupport(Entity truck, Entity sheet);
@@ -183,8 +191,12 @@ static bool carrier(Entity h) {
     }
     return originalCarrier(key) || (carrierModel(key) && transporter(h));
 }
+static Hit deckHit(const Ramp &r, V at, Entity ignore = {}) {
+    const float above = r.boxed ? r.anchor.z + r.ceiling - at.z : 4.2f;
+    return verticalHit(at, r.truck, ignore, true, above);
+}
 static Hit trace(const Ramp &r, float y) {
-    return verticalHit(point(r.truck, y), r.truck);
+    return deckHit(r, point(r.truck, y));
 }
 static float rearOffset(uint64_t key) {
     alignas(16) V lo{}, hi{};
@@ -192,13 +204,14 @@ static float rearOffset(uint64_t key) {
     return (lo.y < -2 && lo.y > -7) ? lo.y : (carrierModel(key) && key != Mule ? -4.1f : -3.10f);
 }
 // The ground native can report the truck's own deck from inside the cab.
-static float roadAtTail(Entity h, bool carrierBed, float rear) {
+static float roadAtTail(Entity h, bool carrierBed, float rear, bool quiet = false) {
     float z = ground(point(h, rear));
     if (!carrierBed)
         return z;
     float behind = ground(point(h, rear - 3.15f));
     if (isfinite(behind) && (!isfinite(z) || (z - behind > .5f && z - behind < 1.9f))) {
-        logLine("Benson: using road behind the bed for ground height.");
+        if (!quiet)
+            logLine("Benson: using road behind the bed for ground height.");
         return behind;
     }
     return z;
@@ -265,7 +278,7 @@ static EdgePoint findEdge(const Ramp &r, float x, Entity ignore) {
     // the edge to < 1 cm, rejecting the bumper and rear lights below it.
     auto surface = [&](float y, float &z) {
         V at = point(r.truck, r.rear + y, x, r.pivotZ);
-        Hit hit = verticalHit(at, r.truck, ignore);
+        Hit hit = deckHit(r, at, ignore);
         z = r.pivotZ + hit.z - at.z;
         return hit.truck && fabsf(z - r.pivotZ) < .11f;
     };
@@ -304,7 +317,7 @@ static void findPivot(Ramp &r, const Cargo &load) {
         int n = 0;
         for (float x : {-.74f, .74f}) {
             V sample = point(r.truck, y, x);
-            Hit hit = verticalHit(sample, r.truck, ignore);
+            Hit hit = deckHit(r, sample, ignore);
             float local = hit.z - sample.z;
             if (hit.truck && fabsf(local - r.bed) < .22f) {
                 sum += local;
@@ -741,6 +754,92 @@ static bool loadedDeck(Ramp &r, Entity car) {
     r.blocked = car;
     return true;
 }
+// Seen from above, a box body only shows its roof. Continue below it.
+static void findRoof(Ramp &r) {
+    r.boxed = false;
+    for (float y : {.70f, 1.55f, 2.45f}) {
+        Hit top = verticalHit(point(r.truck, r.rear + y), r.truck);
+        if (top.truck && top.z - r.road > 1.85f) {
+            r.ceiling = r.road + 2.f - r.anchor.z;
+            r.boxed = true;
+            return;
+        }
+    }
+}
+// Flat beds are open at the sides and boxes have a roof. An open body with
+// high walls, such as a tipper, is neither and must not take a car.
+static bool walledBed(const Ramp &r) {
+    if (r.boxed)
+        return false;
+    const float middle = r.rear + 1.55f;
+    const Hit deck = trace(r, middle);
+    if (!deck.truck)
+        return false;
+    const float height = deck.z - point(r.truck, middle).z + .75f;
+    for (float side : {-1.25f, 1.25f}) {
+        bool wall = true;
+        for (float y : {1.55f, 2.45f})
+            wall = wall && !pathClear(point(r.truck, r.rear + y, 0, height),
+                                      point(r.truck, r.rear + y, side, height));
+        if (wall)
+            return true;
+    }
+    return false;
+}
+// Downward probes can start inside cargo and miss it. Also look in from
+// behind the truck, which finds tall cargo, a closed door or a raised gate.
+static bool emptyDeck(const Ramp &r) {
+    const float middle = r.rear + 1.55f;
+    const Hit deck = trace(r, middle);
+    if (!deck.truck || deck.z - r.road <= .48f || deck.z - r.road >= 1.85f)
+        return false;
+    const float floor = deck.z - point(r.truck, middle).z;
+    const float reach = largeCarrier(r.key) ? 4.3f : 2.9f;
+    for (float x : {-.60f, 0.f, .60f}) {
+        for (float y : {.70f, 1.55f, 2.45f}) {
+            V at = point(r.truck, r.rear + y, x);
+            Hit hit = deckHit(r, at);
+            if (hit.entity.valid() && (!hit.truck || hit.z - at.z > floor + .20f))
+                return false;
+        }
+        for (float height : {.45f, .95f})
+            if (!pathClear(point(r.truck, r.rear - .40f, x, floor + height),
+                           point(r.truck, r.rear + reach, x, floor + height)))
+                return false;
+    }
+    return true;
+}
+// Offer the steel ramp on foot only where it can be used. A car already on
+// the deck still needs it to get down.
+static bool steelAvailable(Entity h) {
+    if (const auto *steel = steelFor(h))
+        if (steel->mode != Idle)
+            return true;
+    if (!carrier(h) || slidingBed(h) || foldingRampBed(h))
+        return false;
+    if (const auto *load = cargoFor(h))
+        if (load->car.valid())
+            return true;
+    Ramp r{};
+    r.truck = h;
+    r.key = model(h);
+    r.rear = carrierRear(h, r.key);
+    r.anchor = point(h, r.rear);
+    r.road = roadAtTail(h, true, r.rear, true);
+    if (!isfinite(r.road))
+        r.road = r.anchor.z - .8f;
+    const Hit top = trace(r, r.rear + 1.55f);
+    if (top.truck && top.z - r.road <= .48f) {
+        const float road = staticRoadAtTail(h, r.rear);
+        if (isfinite(road))
+            r.road = road;
+    }
+    for (float y : {1.55f, 2.45f, .70f})
+        if (onCarrier(h, trace(r, r.rear + y).entity))
+            return true;
+    findRoof(r);
+    return emptyDeck(r) && !walledBed(r);
+}
 static Entity steelTarget(Entity &aboard, bool &onFoot) {
     Entity h = driven();
     onFoot = !h.valid();
@@ -775,6 +874,11 @@ static void begin(Ramp &r, const Cargo &load, Command cmd, Entity h, Entity aboa
     }
     if (!parked(h))
         return logLine("Ramp: stop first.");
+    // A sliding bed reaches the road on its own. Keep Shift+U as an override.
+    if (cmd == Toggle && slidingBed(h))
+        return logLine("Benson: use the sliding bed. Steel ramp not needed.");
+    if (cmd != Inspect && foldingRampBed(h))
+        return logLine("Benson: this body has its own ramps. Steel ramp not needed.");
     r.muleCarrier = key == Mule && transporter(h);
     const bool carrierBed = key == Mule ? r.muleCarrier : carrierModel(key);
     if (carrierBed && cmd != Inspect && !clearStaleSupport(h))
@@ -795,6 +899,8 @@ static void begin(Ramp &r, const Cargo &load, Command cmd, Entity h, Entity aboa
         logLine("Ramp: no ground reading, using chassis height.");
     }
     r.forward = {dx / n, dy / n, 0};
+    if (carrierBed)
+        findRoof(r);
     if (load.car.valid()) {
         if (cmd == Inspect)
             return abortRamp(r, "Ramp: U to deploy. Use the in-game release in the loaded car.");
@@ -866,6 +972,10 @@ static void begin(Ramp &r, const Cargo &load, Command cmd, Entity h, Entity aboa
         return abortRamp(r, line);
     if (blocked && carrierBed)
         return abortRamp(r, "Benson: occupied. Press U in the car on the bed.");
+    if (carrierBed && (r.boxed || cmd != ForcePlate) && !emptyDeck(r))
+        return abortRamp(r, "Benson: load space occupied or closed. Clear it and open the rear.");
+    if (carrierBed && walledBed(r))
+        return abortRamp(r, "Benson: only flat beds and box bodies can take a car.");
     if (blocked)
         return abortRamp(r, "Ramp: box or cargo detected.");
     bool flat = tail.truck && inner.truck && fabsf(tail.z - inner.z) < 0.23f && tail.z - r.road > 0.48f;
@@ -885,9 +995,15 @@ static void begin(Ramp &r, const Cargo &load, Command cmd, Entity h, Entity aboa
 }
 // The load outlives the ramp. Only the player's car, observed approaching
 // from behind while the ramp was down, is eligible for one automatic latch.
+namespace tieDown {
+static bool tied(const Cargo &load);
+static bool start(Ramp &ramp, Cargo &load, Entity car, bool reverse);
+static void monitor(float dt, Ramp &ramp, Cargo &load);
+}
 static bool connected(const Cargo &load) {
     return same(load.truck, load.truckKey) && same(load.car, load.model) &&
-           (load.mount.active ? IS_ENTITY_ATTACHED_TO_ENTITY(load.car, load.truck)
+           (load.mount.strapped ? tieDown::tied(load)
+            : load.mount.active ? IS_ENTITY_ATTACHED_TO_ENTITY(load.car, load.truck)
                               : nativeLink(load.truck, load.car));
 }
 static void monitorTracks(float dt, Ramp &ramp, Cargo &load);
@@ -912,6 +1028,8 @@ static void requestLoad(Cargo &load, Entity truck, Entity car, uint64_t key, flo
 static void monitor(float dt, Ramp &ramp, Cargo &load, bool sliding = false) {
     if (!load.car.valid())
         return;
+    if (load.mount.strapped)
+        return tieDown::monitor(dt, ramp, load);
     if (load.mount.active)
         return monitorTracks(dt, ramp, load);
     load.timeout -= dt;
@@ -942,6 +1060,14 @@ static void monitor(float dt, Ramp &ramp, Cargo &load, bool sliding = false) {
             raiseBed(ramp, false);
         logLine("Ramp: car secured by game. Use the original release in the car.");
     }
+}
+// On a fixed body the rigid mount takes the car where it stands. It does not
+// have to reach the front wall once both axles are on the deck. A rear axle
+// still on the ramp tilts the car against the truck.
+constexpr float FixedLatchFrom = 1.20f, FixedLatchTilt = .035f;
+static bool levelOn(Entity truck, Entity car, float heading) {
+    auto slope = [](Entity h) { return (point(h, 1).z - point(h, -1).z) * .5f; };
+    return fabsf(slope(car) * (heading < 0 ? -1.f : 1.f) - slope(truck)) < FixedLatchTilt;
 }
 static void latch(float dt, Ramp &ramp, Cargo &load, Entity slope = {}) {
     if (load.car.valid() || (ramp.mode != Down && ramp.mode != Ready) || hasDeckObject(ramp.truck))
@@ -990,7 +1116,10 @@ static void latch(float dt, Ramp &ramp, Cargo &load, Entity slope = {}) {
     bool stopped = parked(ramp.truck);
     const bool movingDeck = longBed && slope.valid();
     const float maxHeight = longBed ? 2.05f : 1.25f;
-    bool fits = armed && fabsf(p.x) < (longBed ? .65f : .48f) && along > (longBed ? 1.50f : 1.3f) &&
+    const bool fixed = longBed && !movingDeck && !transporter(ramp.truck);
+    const bool reached = along > (longBed ? 1.50f : 1.3f) ||
+                         (fixed && along > FixedLatchFrom && levelOn(ramp.truck, car, heading));
+    bool fits = armed && fabsf(p.x) < (longBed ? .65f : .48f) && reached &&
                 along < (largeCarrier(ramp.key) ? 5.25f : longBed ? 4.10f : 2.65f) &&
                 z > (longBed ? .04f : .15f) && z < maxHeight &&
                 aligned && speed < .30f && stopped && !hook;
@@ -1008,11 +1137,15 @@ static void latch(float dt, Ramp &ramp, Cargo &load, Entity slope = {}) {
         return;
     }
     ramp.still += elapsed;
-    if (ramp.still < (longBed ? .55f : .80f))
+    if (ramp.still < (fixed ? .35f : longBed ? .55f : .80f))
         return;
     ramp.still = 0;
     uint64_t key = model(car);
-    if (longBed && trackedModel(key) && (movingDeck || transporter(ramp.truck)))
+    // Only the sliding bed has the game's own load slot. Any other body ties
+    // the car down with straps. Tracked vehicles keep the rigid mount.
+    if (fixed && !trackedModel(key) && tieDown::start(ramp, load, car, heading < 0))
+        return;
+    if (longBed && (trackedModel(key) || fixed))
         return lockTracks(ramp, load, car, z, heading < 0, movingDeck);
     alignas(16) V lo{}, hi{};
     bounds(key, lo, hi);
@@ -1395,10 +1528,32 @@ struct DeckGuard {
 } deckGuard;
 
 #include "BensonMotion.inc"
+// Checked repeatedly next to the lever and on the bed. Log only what changed, including
+// a new body fitted to the same truck.
+static void logBody(Entity truck) {
+    static char previous[120];
+    uint32_t parts[512]{}, bed = 0, cargo = 0;
+    const uint64_t key = model(truck);
+    const int count = getVehicleParts(truck, parts, 512);
+    for (int i = 0; i < count && i < 512; ++i)
+        if (isBed(key, parts[i]))
+            bed = parts[i];
+        else if (isCargo(key, parts[i]))
+            cargo = parts[i];
+    char line[120];
+    snprintf(line, sizeof line, "%s: bed=%08x cargo=%08x sliding=%d ownRamps=%d", name(key), bed, cargo,
+             slidingBed(truck), foldingRampBed(truck));
+    if (!strcmp(line, previous))
+        return;
+    memcpy(previous, line, sizeof previous);
+    logLine(line);
+}
+#include "CarTieDown.inc"
 #include "TrackedCargo.inc"
 #include "ObjectCargo.inc"
 #include "ForkliftCargo.inc"
 #include "BasketControl.inc"
+#include "TrackUnhook.inc"
 #include "CargoTracker.inc"
 #include "BensonLever.inc"
 #include "BensonDock.inc"
@@ -1612,6 +1767,20 @@ static void nearbyLever() {
         if (!allowed || (state && state->steel.mode != Idle))
             site = Station::Outside;
     }
+    if (site == Station::SteelLever) {
+        static Entity checked{};
+        static uint64_t nextCheck{};
+        static bool allowed{};
+        uint64_t now = GetTickCount64();
+        if (checked != truck || now >= nextCheck) {
+            allowed = steelAvailable(truck);
+            logBody(truck);
+            checked = truck;
+            nextCheck = now + 500;
+        }
+        if (!allowed)
+            site = Station::Outside;
+    }
     if (site != Station::Outside && (site != nearby || truck != nearbyTruck)) {
         V side = relative(truck, PLAYER::PLAYER_PED_ID());
         char msg[128];
@@ -1820,6 +1989,7 @@ static void run() {
         const bool visible = gameInView();
         deckWarning::localBeep::tick(visible && nearbyRampMoving);
         const Entity driver = visible ? driven() : Entity{};
+        fixedBodyArrival.tick(driver, dt);
         basket::cabUpper.tick(driver,dt);
         trackUnhook.update(driver, dt);
         forkliftCargo::handling.tick(driver, dt);
@@ -1837,6 +2007,7 @@ static void cleanup() {
     prompt.hide();
     trackUnhook.clear();
     forkliftCargo::handling.reset();
+    fixedBodyArrival = {};
     deckGuard.release();
     for (auto &state : vehicleStates) {
         eraseVehicle(state);
@@ -1844,8 +2015,10 @@ static void cleanup() {
         // no native unhook action once Enhanced Trucks has stopped.
         if (!game::host || !same(state.entity, state.key))
             continue;
-        const auto &load = state.cargo;
-        if (load.mount.active && same(load.car, load.model) && IS_ENTITY_ATTACHED_TO_ENTITY(load.car, state.entity))
+        auto &load = state.cargo;
+        if (load.mount.strapped)
+            tieDown::cut(load.mount);
+        else if (load.mount.active && same(load.car, load.model) && IS_ENTITY_ATTACHED_TO_ENTITY(load.car, state.entity))
             game::invoke<void>(vise::natives::ENTITY::DETACH_ENTITY, load.car, true, true);
         if (state.objectCargo.linked(state.entity)) {
             alignas(16) Entity object = state.objectCargo.object;
@@ -1867,7 +2040,14 @@ extern "C" __declspec(dllexport) int gbw_benson_workshop_v1(uint64_t a, uint64_t
 }
 VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info) {
     mule::settings::load();
-    return game::start(host, info, "Enhanced Trucks", "0.9.67", {game::script<mule::run>}, mule::keyboard);
+    const auto status =
+        game::start(host, info, "Enhanced Trucks", "0.9.67", {game::script<mule::run>}, mule::keyboard);
+    vise_handle_t hint{}; // VISE owns the registration.
+    if (status == VISE_OK &&
+        (!game::available("overlay_draw") || !host->register_hud ||
+         host->register_hud(host->ctx, mule::unhookHint::draw, nullptr, &hint) != VISE_OK))
+        logLine("Tracks: overlay unavailable, no unhook hint.");
+    return status;
 }
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1 *) {
     mule::workshopOnline = false;

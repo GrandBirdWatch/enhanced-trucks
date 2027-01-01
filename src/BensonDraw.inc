@@ -18,6 +18,7 @@ struct Selection {
     DeckSpec spec = standardBed;
 };
 static std::list<Selection> selections;
+static bool enabled;
 static SRWLOCK lock = SRWLOCK_INIT;
 static std::atomic<bool> hasSelections{};
 static std::atomic<bool> hasMovingDeck{};
@@ -229,7 +230,6 @@ static void skinJob(const SkinPacket *job) {
     copy->busy.clear(std::memory_order_release);
 }
 #ifndef MULE_TEST
-static bool enabled;
 static void install() {
     size_t size = 0;
     auto base = static_cast<unsigned char *>(getGameImage(&size));

@@ -84,6 +84,13 @@ static bool transporter(Entity h) {
                 GET_ENTITY_BONE_INDEX_BY_NAME(h, 0xa4f43033u) >= 0;
     return found;
 }
+static bool foldingRampBed(Entity h) {
+    if (model(h) != MB210)
+        return false;
+    uint32_t parts[512]{};
+    const int n = getVehicleParts(h, parts, 512);
+    return n > 0 && n <= 512 && std::find(parts, parts + n, FoldingRampBed) != parts + n;
+}
 struct DeckFit {
     float shift{}, height{};
 };
@@ -288,6 +295,8 @@ static float carrierRear(Entity h, uint64_t key) {
     return rearOffset(key);
 }
 #include "BensonDraw.inc"
+// Without the deck renderer, the steel ramp is still the only way up.
+static bool slidingBed(Entity h) { return deckDraw::enabled && transporter(h); }
 #include "BensonContact.inc"
 static float staticRoadAtTail(Entity truck, float rear) {
     return DeckContact::height(point(truck, rear), truck);

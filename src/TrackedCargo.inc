@@ -147,7 +147,7 @@ static void monitorTracks(float dt, Ramp &ramp, Cargo &load) {
         float drift = DeckContact::separation(m.offset, relative(load.truck, load.car));
         if (drift < .15f) {
             if (!load.confirmed)
-                logLine("Tracks: rigid lock verified. Use D-pad right in the tracked vehicle to release.");
+                logLine("Tracks: rigid lock verified. Use D-pad right in the loaded vehicle to release.");
             load.confirmed = true;
             load.timeout = 1.5f;
             return;
@@ -180,13 +180,13 @@ static void monitorTracks(float dt, Ramp &ramp, Cargo &load) {
 // Both displaying and consuming the unhook action require the same rigid
 // attachment. The caller supplies driven(), never a passenger's vehicle.
 static Entity trackReleaseTruck(Entity car) {
-    if (!car.valid() || !trackedModel(model(car)))
+    if (!car.valid())
         return {};
     Entity truck = cargoOwner(car);
     if (!truck.valid())
         truck = GET_ENTITY_ATTACHED_TO(car);
-    if (!truck.valid() || !IS_ENTITY_ATTACHED_TO_ENTITY(car, truck) ||
-        !carrier(truck) || !parked(truck) || !transporter(truck))
+    if (!truck.valid() || !(IS_ENTITY_ATTACHED_TO_ENTITY(car, truck) || tieDown::tied(truck, car)) ||
+        !carrier(truck) || !parked(truck) || (transporter(truck) && !trackedModel(model(car))))
         return {};
     const auto *state = findVehicle(truck);
     if (state && (state->deck.busy() || (state->steel.mode != Idle && state->steel.mode != Ready &&
@@ -218,76 +218,113 @@ static void trackControl() {
     load.mount.releasing = true;
     load.timeout = 1.f;
     load.wait = 0;
+    if (load.mount.strapped) {
+        tieDown::cut(load.mount);
+        return logLine("Straps: release requested from driver's seat.");
+    }
     game::invoke<void>(vise::natives::ENTITY::DETACH_ENTITY, car, true, true);
     if (!IS_ENTITY_ATTACHED_TO_ENTITY(car, truck))
         restoreTrackPhysics(load);
     logLine("Tracks: release requested from driver's seat.");
 }
 
-#ifndef MULE_TEST
-// 1.0.2.1 carrier update (0x874850) selects this verb for the driver
-// of the slot occupant. Its playeractions entry supplies INTERACT_VEH_UNHOOK,
-// the controller glyph and the input. No HUD control registration or pad mask.
-struct TrackUnhook {
-    static constexpr Hash verb = 0x17493a6fu;
-    static constexpr Hash control = 0x5d1bfa76u;
-    NativePrompt action{};
+// A car can get onto a fixed body without the steel ramp, over the body's own
+// ramps or from a dock. Secure it by the same latch rules.
+static bool fixedBody(Entity h) { return carrier(h) && !transporter(h); }
+struct FixedBodyArrival {
+    static constexpr float RearmAt = FixedLatchFrom - .2f;
     Entity car{};
-    bool armed{};
+    Ramp bed{};
+    bool outside{};
+    float wait{};
+    float watch{}, report{};
 
-    void clear() {
-        if (car.valid()) {
-            action.hide();
-            car = {};
-            armed = false;
-        }
-    }
-    void update(Entity driver, float dt) {
-        namespace player = vise::natives::PLAYER;
-        const Entity truck = trackReleaseTruck(driver);
-        if (!truck.valid() || DLC::GET_IS_LOADING_SCREEN_ACTIVE() || STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS() ||
-            CAM::IS_SCREEN_FADED_OUT() || MISC::GET_FRAME_TIME() <= 0.f)
-            return clear();
-        if (car != driver || action.truck != truck) {
-            clear();
-            car = driver;
-            action.truck = truck;
-        }
-
-        bool completed = false;
-        if (action.valid()) {
-            if (!action.ready && game::invoke<bool>(player::_IS_INTERACTION_READY, action.id, false)) {
-                action.ready = true;
-                logLine("Tracks: carrier unhook interaction ready.");
-            }
-            completed = game::invoke<bool>(player::_GET_HAS_INTERACTION_BEEN_COMPLETED, action.id);
-        } else if ((action.retry -= dt) <= 0) {
-            // Zero offset targets the occupied vehicle itself. The second
-            // flag uses the same action manager path as the carrier.
-            const int id = game::invoke<int>(RegisterAction, verb, V{}, car, V{}, false, true, 0, false);
-            action.id = id > 0 ? id : 0;
-            action.ready = false;
-            action.retry = 1.f;
-            if (action.valid()) {
-                game::invoke<void>(GrantAction, id);
-                logLine("Tracks: requested carrier unhook on driver's vehicle.");
-            } else {
-                logLine("Tracks: carrier unhook interaction unavailable.");
-            }
-        }
-
-        // Read only the game's vehicle-unhook control. Ignore a held button
-        // across seat changes, focus changes and the initial lock.
-        const bool down = PAD::IS_CONTROL_PRESSED(0, control);
-        const bool pressed = PAD::IS_CONTROL_JUST_PRESSED(0, control);
-        if (!armed) {
-            armed = !down && !pressed && !completed;
+    // Show what still holds a released car that does not drive off.
+    void watchRelease(float dt) {
+        if (watch <= 0)
+            return;
+        watch -= dt;
+        const V p = relative(bed.truck, car);
+        if (p.y < bed.rear - .5f) {
+            logLine("Tracks: released car left the bed.");
+            watch = 0;
             return;
         }
-        if (completed || pressed) {
-            clear();
-            trackControl();
-        }
+        if ((report -= dt) > 0)
+            return;
+        report = 1.f;
+        // From the middle of the car out past each bumper, seen from the truck.
+        alignas(16) V lo{}, hi{};
+        bounds(model(car), lo, hi);
+        const float half = .5f * (hi.y - lo.y) + .8f;
+        auto contact = [&](float y) {
+            Entity other{};
+            if (pathClear(point(bed.truck, p.y, p.x, p.z), point(bed.truck, y, p.x, p.z), car, &other))
+                return "clear";
+            return !other.valid() ? "unknown" : other == bed.truck ? "truck" : "object";
+        };
+        char line[220];
+        snprintf(line, sizeof line,
+                 "Tracks: after release pos=(%.3f %.3f %.3f) speed=%.2f truck=%.2f attached=%d linked=%d static=%d "
+                 "noCollision=%d rear=%s front=%s",
+                 p.x, p.y, p.z, GET_ENTITY_SPEED(car), GET_ENTITY_SPEED(bed.truck), !!IS_ENTITY_ATTACHED(car),
+                 nativeLink(bed.truck, car), game::invoke<bool>(vise::natives::ENTITY::IS_ENTITY_STATIC, car),
+                 !!GET_ENTITY_COLLISION_DISABLED(car), contact(p.y - half), contact(p.y + half));
+        logLine(line);
     }
-} trackUnhook;
-#endif
+    void tick(Entity driver, float dt) {
+        if (!driver.valid() || carrierModel(model(driver))) {
+            *this = {};
+            return;
+        }
+        if (driver != car) {
+            *this = {};
+            car = driver;
+        }
+        if ((wait -= dt) <= 0) {
+            wait = .09f;
+            const Hit below = verticalHit(point(car), {}, car, true, .1f);
+            const Entity truck = below.entity;
+            if (fixedBody(truck)) {
+                if (bed.truck != truck) {
+                    bed = {};
+                    bed.truck = truck;
+                    bed.key = model(truck);
+                    bed.rear = carrierRear(truck, bed.key);
+                    bed.mode = Ready;
+                }
+                logBody(truck);
+                bed.bed = relative(truck, car).z - (point(car).z - below.z);
+                // Driving in arms the latch once. Getting into a car that
+                // already stands on the bed does not. Backing out of the
+                // latch area arms it again.
+                const bool back = relative(truck, car).y - bed.rear < RearmAt &&
+                                  (bed.approaching != car || bed.blocked == car);
+                if (back)
+                    logLine("Tracks: car backed up, latch armed.");
+                if (outside || back) {
+                    bed.approaching = car;
+                    bed.blocked = {};
+                    outside = false;
+                }
+            } else if (isfinite(below.z))
+                outside = true;
+        }
+        if (!fixedBody(bed.truck))
+            return;
+        auto &state = trackVehicle(bed.truck);
+        if (state.cargo.car.valid()) {
+            // After the release the car has to leave before it is secured again.
+            bed.approaching = {};
+            bed.blocked = state.cargo.car;
+            bed.still = 0;
+            outside = false;
+            watch = 30.f;
+            report = 0;
+            return;
+        }
+        watchRelease(dt);
+        if (state.steel.mode == Idle && !state.deck.active() && !outside)
+            latch(dt, bed, state.cargo);
+    }
+} fixedBodyArrival;

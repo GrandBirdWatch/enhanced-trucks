@@ -32,6 +32,15 @@ bool sheetVisible, onSurface, hideMiss, transparent;
 bool oldSupport, ignoreSheet;
 bool rigid, trackStatic, trackCollisionOff;
 int rigidCalls;
+bool strapsReady; // Off: the rigid fallback is tested.
+uint32_t straps[4];
+int strapCalls;
+bool strapHeld(uint32_t id) {
+    for (uint32_t s : straps)
+        if (id && s == id)
+            return true;
+    return false;
+}
 uint64_t carModel;
 V mountRotation;
 float groundBias;
@@ -50,6 +59,8 @@ int roadCalls;
 uint32_t bedId;
 bool largeBones{};
 bool seatedProbeTest{}, ignoreDriver{};
+bool levelProbe{}, sideProbe{}, loadBlocked{}, walls{};
+float roof{};
 BOOL installTracker(Entity h, uint32_t id) {
     assert(h == car || h == secondCar);
     (h == car ? factoryTracker : secondFactoryTracker) = id;
@@ -118,6 +129,8 @@ V world(V p, float z) {
     return {p.x * cosf(z) - p.y * sinf(z), p.x * sinf(z) + p.y * cosf(z), p.z + 0.8f};
 }
 uint64_t *invoke();
+// Tracked cargo always uses the rigid mount, other cars only off the sliding bed.
+bool rigidAllowed();
 void notify(const char *msg) {
     snprintf(lastMessage, sizeof lastMessage, "%s", msg);
 }
@@ -130,11 +143,15 @@ BOOL spawn(uint64_t key, V p, Entity *h) {
     return TRUE;
 }
 void reset() {
+    levelProbe = loadBlocked = walls = false;
+    roof = 0;
     shapedBed = false;
     sheetVisible = onSurface = hideMiss = transparent = false;
     oldSupport = ignoreSheet = false;
     rigid = trackStatic = trackCollisionOff = false;
-    rigidCalls = 0;
+    rigidCalls = strapCalls = 0;
+    strapsReady = false;
+    memset(straps, 0, sizeof straps);
     carModel = 99;
     groundBias = 0;
     driver = truck;
@@ -183,6 +200,7 @@ static bool dispatcherGround(V &) { return false; }
 }
 
 namespace fake {
+bool rigidAllowed() { return mule::trackedModel(carModel) || bedId != mule::carrierPart(truckModel); }
 bool listedInteraction = false, listedTarget = false;
 int filterChanges = 0;
 float fill = 0.f, nativeProgress = -1.f;
@@ -431,6 +449,10 @@ uint64_t *invoke() {
             at.p = {p.x * c - p.y * s + .25f, p.x * s + p.y * c - 2.7f, p.z + .9f};
             return result(mule::roll(at, {0, -3.46f, -.09f}, 1).p);
         }
+        if (h == car && strapsReady) { // Real points on the car, for the strap ends.
+            const float sign = cosf(carYaw) < 0 ? -1.f : 1.f;
+            return result(V{carAt.x + p.x * sign, carAt.y + p.y * sign, carAt.z + p.z + .8f});
+        }
         if (h == car)
             return result(world(carAt, yaw));
         assert(h == sheet);
@@ -442,6 +464,10 @@ uint64_t *invoke() {
                         origin.z + z + (misaligned ? 0.6f : 0)});
     }
     case 0xD3651963B68394E5ull:
+        if (h == truck && strapsReady) {
+            const auto p = arg<V>(2);
+            return result(V{p.x, p.y, p.z - .8f});
+        }
         if (h == truck && oldSupport && arg<V>(2).y == origin.y)
             return result(V{origin.x, origin.y, origin.z - .8f});
         if (h == truck && simulateSlope)
@@ -468,6 +494,8 @@ uint64_t *invoke() {
         worldProbe = arg<int>(4) == 1;
         ignoreDriver = arg<Entity>(5) == ped;
         probeStart = arg<V>(0);
+        levelProbe = hypotf(arg<V>(2).x - probeStart.x, arg<V>(2).y - probeStart.y) > .1f;
+        sideProbe = fabsf(arg<V>(2).x - probeStart.x) > .1f;
         ignoreCar = arg<Entity>(5) == car;
         ignoreSheet = arg<Entity>(5) == sheet;
         return result(rayHit ? 1 : 0);
@@ -477,6 +505,16 @@ uint64_t *invoke() {
             *arg<int *>(1) = !noRoad;
             *arg<Entity *>(4) = {};
             arg<V *>(2)->z = landingZ + camber * probeStart.x;
+            return result(2);
+        }
+        if (levelProbe) {
+            *arg<int *>(1) = loadBlocked || (walls && sideProbe);
+            return result(2);
+        }
+        if (roof > 0 && probeStart.z > roof) {
+            *arg<int *>(1) = 1;
+            *arg<Entity *>(4) = truck;
+            arg<V *>(2)->z = roof;
             return result(2);
         }
         if (seatedProbeTest && driver == truck && (ignoreDriver || fabsf(probeStart.x) < .15f))
@@ -537,15 +575,15 @@ uint64_t *invoke() {
         origin = arg<V>(2);
         return out;
     case vise::natives::ENTITY::IS_ENTITY_STATIC:
-        assert(h == car && mule::trackedModel(carModel));
+        assert(h == car && rigidAllowed());
         return result(trackStatic);
     case vise::natives::ENTITY::SET_ENTITY_DYNAMIC:
-        assert(h == car && mule::trackedModel(carModel) && count == 3);
+        assert(h == car && rigidAllowed() && count == 3);
         trackStatic = !args[2];
         return out;
     case 0xF6BAC47309907DF6ull:
         if (h == car) {
-            assert(mule::trackedModel(carModel) && count == 5);
+            assert(rigidAllowed() && count == 5);
             trackCollisionOff = !args[2];
             return out;
         }
@@ -609,6 +647,39 @@ uint64_t *invoke() {
         return result(attached);
     case 0x1248DF544D54C642ull:
         return result(h == truck && arg<Entity>(2) == car && attached);
+    case vise::natives::PHYSICS::_CONSTRAIN_ENTITY_TO_ENTITY: {
+        struct Seen {
+            const unsigned char *type;
+            Entity truck;
+            V onTruck, onCar;
+            int bones[2];
+            float strength, length;
+        };
+        const auto address = arg<const Seen *>(2);
+        Seen s;
+        memcpy(&s, address, sizeof s);
+        assert(h == car && count == 3 && (uintptr_t(address) & 15) == 8 && s.truck == truck);
+        assert(s.type[0x70] == 0x40 && !s.type[0x71] && s.bones[0] == -1 && s.bones[1] == -1);
+        assert(s.length < 0 && s.strength > 0);
+        // Outward and down on every corner of the car.
+        const V from{carAt.x + s.onCar.x * (cosf(carYaw) < 0 ? -1.f : 1.f),
+                     carAt.y + s.onCar.y * (cosf(carYaw) < 0 ? -1.f : 1.f), carAt.z + s.onCar.z};
+        assert((s.onTruck.x - from.x) * (from.x - carAt.x) > 0 && (s.onTruck.y - from.y) * (from.y - carAt.y) > 0);
+        assert(s.onTruck.z < from.z);
+        uint32_t id = 0;
+        if (!refuse)
+            for (uint32_t &slot : straps)
+                if (!slot) {
+                    id = slot = 0x10000u + uint32_t(++strapCalls);
+                    break;
+                }
+        return result(id);
+    }
+    case vise::natives::PHYSICS::_REMOVE_CONSTRAINT:
+        for (uint32_t &slot : straps)
+            if (slot == arg<uint32_t>(0))
+                slot = 0;
+        return out;
     case 0x6B68FAC1EAB5C3ADull:
         return result(h == car && arg<Entity>(2) == truck && (rigid || attached));
     default:
@@ -1571,9 +1642,11 @@ static void testBasketOperator() {
         Hash keys[10]{}, labels[10]{};
         bool valid[10]{}, done{};
         int holdMs{}, worldCreated{}, worldRemoved{}, worldId{}, worldHoldMs{};
-        bool worldReady{}, worldDone{};
+        bool worldReady{}, worldDone{}, tapped{}, pressed{};
+        float input{};
         V worldOffset{};
         float worldRadius{};
+        bool otherPressed{};
     } ui;
     vise_host_api_v1 api{};
     api.ctx = &ui;
@@ -1616,6 +1689,11 @@ static void testBasketOperator() {
         case hud::_UI_PROMPT_IS_PROMPT_ENABLED: c->returns[0] = u.valid[id]; break;
         case hud::_UI_PROMPT_SET_VISIBLE: assert(u.valid[id] && c->args[1]); ++u.visible; break;
         case hud::_UI_PROMPT_DELETE: assert(u.valid[id]); u.valid[id] = false; ++u.removed; break;
+        case hud::_UI_PROMPT_IS_JUST_PRESSED: assert(u.valid[id]); c->returns[0] = u.tapped; break;
+        case vise::natives::PAD::IS_CONTROL_JUST_PRESSED:
+            c->returns[0] = Hash(c->args[1])==UnhookPrompt::control ? u.pressed : u.otherPressed;
+            break;
+        case vise::natives::PAD::GET_CONTROL_UNBOUND_NORMAL: memcpy(c->returns,&u.input,4); break;
         case hud::_UI_PROMPT_SET_TYPE:
         case hud::_UI_PROMPT_SET_ENABLED:
         case hud::_UI_PROMPT_SET_STANDARD_MODE: break;
@@ -1655,6 +1733,58 @@ static void testBasketOperator() {
     entry.hide();
     assert(ui.created==8 && ui.removed==8 && ui.worldCreated==ui.worldRemoved);
     puts("PASS basket hinge world action, native HUD fallback and hold across a moving hinge");
+    UnhookPrompt unhook{};
+    struct Canvas { int rects{}, texts{}; float right{}, bottom{}; } canvas;
+    vise_draw_api_v1 pen{};
+    pen.size = sizeof pen;
+    pen.ctx = &canvas;
+    pen.viewport_width = 1920;
+    pen.viewport_height = 1080;
+    pen.draw_rect = [](void *to, float x, float y, float w, float h, float, float, float, float, float) {
+        auto &c = *static_cast<Canvas *>(to);
+        assert(x>960 && y>540 && w>0 && h>0 && x+w<1920 && y+h<1080); // Bottom right, on screen.
+        ++c.rects;
+        if (x+w>c.right) c.right = x+w;
+    };
+    pen.measure_text_px = [](void *, vise_str_view_t text, float size, int32_t, float *w, float *h) {
+        *w = text.len*size*.5f;
+        *h = size;
+    };
+    pen.draw_text_px = [](void *to, float x, float, vise_str_view_t text, float size, int32_t, float, float, float,
+                          float, int32_t) {
+        auto &c = *static_cast<Canvas *>(to);
+        assert(text.len && x+text.len*size*.5f<c.right);
+        ++c.texts;
+    };
+    unhookHint::draw(nullptr,&pen);
+    assert(!canvas.rects && !canvas.texts);
+    ui.input = 1;
+    for (int i=0; i<60; ++i)
+        assert(!unhook.poll(.05f)); // Held since before the hint.
+    unhookHint::draw(nullptr,&pen);
+    assert(canvas.rects==4 && canvas.texts==1 && ui.created==8);
+    ui.input = 0;
+    ui.otherPressed = true; // Such as the button for getting out.
+    for (int i=0; i<200; ++i)
+        assert(!unhook.poll(.05f));
+    ui.otherPressed = false;
+    unhookHint::draw(nullptr,&pen);
+    assert(canvas.texts==2); // Stays up for as long as the car can be released.
+    unhookHint::shownAt = GetTickCount64() - unhookHint::StaleMs - 50;
+    unhookHint::draw(nullptr,&pen);
+    assert(canvas.texts==2); // Gone when the script stops renewing it.
+    ui.pressed = true;
+    assert(unhook.poll(.05f));
+    ui.pressed = false;
+    assert(!unhook.poll(.05f));
+    ui.input = 1;
+    for (int i=0; i<15; ++i)
+        assert(!unhook.poll(.05f));
+    assert(unhook.poll(.05f) || unhook.poll(.05f));
+    unhook.hide();
+    unhookHint::draw(nullptr,&pen);
+    assert(canvas.texts==2);
+    puts("PASS unhook hint off the sliding bed stays up at the bottom right, takes only its own press or hold, ignores a stale button");
     game::host = saved;
     puts("PASS basket native HUD registration, modifier labels, rotation and cleanup");
     struct Restore { int stage{}; V floor{}; } recovery{0,deck};
@@ -2501,6 +2631,7 @@ int main() {
         original = true;
         attached = seat != 2;
         truckModel = Benson;
+        bedId = BensonTransport;
         driver = seat == 0 ? truck : car;
         carAt = {0, -1.8f, 1.05f};
         deck = 1.22f;
@@ -2538,9 +2669,209 @@ int main() {
     step(1, Toggle);
     assert(!spawns && bedId == bensonBeds[9] && strstr(lastMessage, "occupied"));
     puts("PASS occupied Benson preserved");
+    for (uint64_t key : {Benson, MB210}) {
+        for (float top : {0.f, 3.45f}) {
+            start();
+            truckModel = key;
+            bedId = bensonBeds[0];
+            deck = 1.25f;
+            roof = top;
+            assert(steelAvailable(truck));
+            loadBlocked = true;
+            assert(!steelAvailable(truck));
+            step(5, Toggle);
+            assert(!spawns && r.mode == Idle && strstr(lastMessage, "occupied"));
+            loadBlocked = false;
+            step(80, Toggle);
+            assert(r.mode == Ready && r.boxed == (top > 0) && collision);
+            assert(fabsf(lip(r).z - deck - .012f) < .002f);
+            loadBlocked = true; // A deployed ramp can always be stowed.
+            assert(steelAvailable(truck));
+            step(80, Toggle);
+            assert(!present && r.mode == Idle);
+        }
+    }
+    puts("PASS steel ramp needs an empty flat bed or box, measured below the roof");
     start();
     truckModel = Benson;
+    bedId = BensonTransport;
+    deck = 1.25f;
+    deckDraw::enabled = true;
+    assert(slidingBed(truck) && !steelAvailable(truck));
+    step(5, Toggle);
+    assert(!spawns && r.mode == Idle && strstr(lastMessage, "sliding bed"));
     bedId = bensonBeds[0];
+    assert(!slidingBed(truck) && steelAvailable(truck));
+    deckDraw::enabled = false;
+    bedId = BensonTransport;
+    assert(!slidingBed(truck) && steelAvailable(truck));
+    puts("PASS sliding beds use their own controls, steel stays as fallback without them");
+    for (Command cmd : {Toggle, ForcePlate}) {
+        start();
+        truckModel = MB210;
+        bedId = bensonBeds[0];
+        deck = 1.25f;
+        walls = true;
+        assert(!steelAvailable(truck));
+        step(5, cmd);
+        assert(!spawns && r.mode == Idle && strstr(lastMessage, "only flat beds"));
+        roof = 3.45f; // The same side walls are fine below a roof.
+        assert(steelAvailable(truck));
+    }
+    puts("PASS open bodies with high walls take no steel ramp, boxes do");
+    for (float top : {0.f, 3.45f}) {
+        start();
+        truckModel = Benson;
+        bedId = bensonBeds[0];
+        roof = top;
+        step(80, Toggle);
+        assert(r.mode == Ready);
+        approach();
+        step(40);
+        assert(rigid && !attaches && load.confirmed && load.mount.active);
+        step(80, Toggle);
+        assert(!present && rigid && connected(load));
+        driver = truck;
+        velocity = 4;
+        step(10);
+        assert(rigid && trackCollisionOff && trackReleaseTruck(car) != truck);
+        velocity = 0;
+        step(80, Toggle);
+        assert(r.mode == Ready && rigid);
+        driver = car;
+        assert(trackReleaseTruck(car) == truck);
+        trackControl();
+        step(60);
+        assert(!rigid && !load.car.valid() && !trackStatic && !trackCollisionOff && rigidCalls == 1);
+        approach();
+        step(40);
+        assert(rigid && load.confirmed && rigidCalls == 2);
+        trackControl();
+        step(10);
+    }
+    puts("PASS cars on flat beds and in boxes are held, carried, released and held again");
+    for (uint32_t body : {FoldingRampBed, 0x894bee2bu}) { // With or without a known ID.
+        start();
+        truckModel = MB210;
+        bedId = body;
+        deck = 1.25f;
+        assert(foldingRampBed(truck) == (body == FoldingRampBed));
+        assert(steelAvailable(truck) != foldingRampBed(truck));
+        if (foldingRampBed(truck)) for (Command cmd : {Toggle, ForcePlate}) {
+            step(5, cmd);
+            assert(!spawns && r.mode == Idle && strstr(lastMessage, "own ramps"));
+        }
+        shapedBed = true;
+        driver = car;
+        auto drive = [](int n) {
+            for (int i = 0; i < n; ++i) {
+                frame(r, load, .05f, None);
+                fixedBodyArrival.tick(driver, .05f);
+            }
+        };
+        const V parkedAt{0, -1.2f, .84f};
+        carAt = parkedAt;
+        drive(60);
+        assert(!rigid); // Entering a car that already stands there changes nothing.
+        carAt = {0, -9.f, 0};
+        drive(6);
+        carAt = parkedAt;
+        carSpeed = 2;
+        drive(30);
+        assert(!rigid);
+        carSpeed = 0;
+        drive(40);
+        assert(rigid && load.confirmed && !attaches && rigidCalls == 1);
+        trackControl();
+        drive(60);
+        assert(!rigid && !load.car.valid() && rigidCalls == 1);
+        carAt = {0, -9.f, 0};
+        drive(6);
+        carAt = parkedAt;
+        drive(40);
+        assert(rigid && load.confirmed && rigidCalls == 2 && !spawns);
+        trackControl();
+        drive(40);
+        assert(!rigid);
+        carAt = {0, carrierRear(truck, MB210) + .9f, .84f}; // Backed up, still on the bed.
+        drive(40);
+        assert(!rigid);
+        carAt = parkedAt;
+        drive(40);
+        assert(rigid && load.confirmed && rigidCalls == 3);
+        trackControl();
+        drive(10);
+        // Both axles on the deck are enough, well short of the front wall.
+        const float tail = carrierRear(truck, MB210);
+        carAt = {0, tail + .9f, .84f};
+        drive(6);
+        carAt = {0, tail + 1.1f, .84f};
+        drive(40);
+        assert(!rigid);
+        carAt = {0, tail + 1.3f, .84f};
+        drive(12);
+        assert(rigid && rigidCalls == 4);
+        drive(10);
+        trackControl();
+        drive(40);
+        assert(!rigid && rigidCalls == 4); // Not taken again on the way out.
+        fixedBodyArrival = {};
+    }
+    for (bool reverse : {false, true}) {
+        start();
+        truckModel = MB210;
+        bedId = FoldingRampBed;
+        strapsReady = true;
+        driver = car;
+        auto drive = [](int n) {
+            for (int i = 0; i < n; ++i) {
+                frame(r, load, .05f, None);
+                fixedBodyArrival.tick(driver, .05f);
+            }
+        };
+        auto tied = [] { return straps[0] && straps[1] && straps[2] && straps[3]; };
+        shapedBed = true;
+        deck = 1.25f;
+        carYaw = reverse ? 3.14159265f : 0.f;
+        const V home{0, -1.2f, .84f};
+        carAt = {0, -9.f, 0};
+        drive(6);
+        carAt = home;
+        drive(40);
+        assert(tied() && strapCalls == 4 && load.confirmed && connected(load));
+        // The car keeps its own physics, so springs and doors go on working.
+        assert(!rigid && !rigidCalls && !attached && !trackStatic && !trackCollisionOff);
+        driver = truck;
+        velocity = 15;
+        carAt.z -= .06f;
+        drive(40);
+        assert(tied() && strapCalls == 4 && !trackStatic && !trackCollisionOff);
+        straps[2] = 0; // The game dropped one.
+        drive(40);
+        assert(tied() && strapCalls == 8);
+        driver = car;
+        assert(trackReleaseTruck(car) != truck);
+        velocity = 0;
+        assert(trackReleaseTruck(car) == truck);
+        trackControl();
+        drive(40);
+        assert(!straps[0] && !straps[1] && !straps[2] && !straps[3] && !load.car.valid() && strapCalls == 8);
+        carAt = {0, -9.f, 0};
+        drive(6);
+        carAt = home;
+        drive(40);
+        assert(tied() && strapCalls == 12);
+        carAt = {3.f, -9.f, 0}; // Torn off.
+        straps[0] = 0;
+        drive(10);
+        assert(!load.car.valid() && !straps[1] && !straps[2] && !straps[3]);
+        fixedBodyArrival = {};
+    }
+    puts("PASS straps hold a car with its own physics, are replaced when lost and cut on release");
+    puts("PASS the MB2-10 bed with folding ramps gets no steel ramp, a car driven onto any fixed body is held once per arrival and again after backing up");
+    start();
+    truckModel = Benson;
+    bedId = BensonTransport;
     deck = 1.25f;
     step(1, Inspect);
     assert(lastBenson == truck && !spawns && strstr(lastMessage, "Benson"));
@@ -2747,6 +3078,7 @@ int main() {
     for (int scenario = 0; scenario < 4; ++scenario) {
         start();
         truckModel = Benson;
+        bedId = BensonTransport;
         step(80, Toggle);
         assert(r.mode == Ready);
         approach();

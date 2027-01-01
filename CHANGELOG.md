@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Offer the steel ramp only on an empty flat bed or in an empty box body with an open rear. Trucks with a sliding bed use the bed controls. A car already on the deck can still be unloaded. Open bodies with high walls take no ramp.
+- Leave the MB2-10 bed with folding ramps (`d546a57a`) to its own ramps.
+- Tie cars down with four native straps on flat beds, in boxes and on beds with their own ramps. These bodies have no native load slot, so cars were left loose. The car keeps its own physics, so its suspension and doors go on working. Release from the driver's seat with D-pad right. A hint at the bottom right shows the button.
+
 ## 0.9.67
 
 - Fixed the crash near the VT dispatcher by aligning both model bounds outputs (#1).

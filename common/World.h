@@ -64,4 +64,17 @@ inline Hit verticalHit(V at, Entity truck, Entity ignore = {}, bool skipPlayer =
         return {xyz.z, h == truck, h};
     return {NAN, false, {}};
 }
+// True only for a completed probe that touches nothing between both points.
+inline bool pathClear(V a, V b, Entity ignore = {}, Entity *touched = nullptr) {
+    int ray = SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE(
+        a, b, 511, ignore.valid() ? ignore : PLAYER::PLAYER_PED_ID(), 7);
+    alignas(16) V xyz{}, normal{};
+    alignas(16) Entity h{};
+    alignas(16) int hit[4]{};
+    const bool done = ray && SHAPETEST::GET_SHAPE_TEST_RESULT(ray, (Any)hit, (Any)&xyz, (Any)&normal, (Any)&h,
+                                                              false) == 2;
+    if (touched && done && hit[0])
+        *touched = h;
+    return done && !hit[0];
+}
 } // namespace game::world
