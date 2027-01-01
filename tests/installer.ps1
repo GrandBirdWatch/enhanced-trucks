@@ -1,6 +1,9 @@
 # Run only against an extracted player ZIP and disposable mock runners.
 param([Parameter(Mandatory)][string]$Package,[Parameter(Mandatory)][string]$Sandbox)
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell can prefix redirected input with a UTF-8 BOM. The
+# installer must receive the literal first answer "M", including on CI.
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
 $base = (New-Item -ItemType Directory -Path (Join-Path $Sandbox ([guid]::NewGuid().ToString('N')))).FullName
 $install = Join-Path $Package 'installer/Install.ps1'
 $originalInstaller = [IO.File]::ReadAllBytes($install)
@@ -156,10 +159,10 @@ try {
             New-Item -ItemType File -Path "$testRoot/$([IO.Path]::GetFileNameWithoutExtension($testExe))-znver5.exe" | Out-Null
         }
         $cancel = @(@('M',$testRoot,'N') | & "$Package/Install.bat" --plain)
-        if (!$LASTEXITCODE -or !($cancel -match 'Cancelled') -or (Test-Path $asi)) { throw "No install consent: $cancel" }
+        if (!$LASTEXITCODE -or !($cancel -match 'Confirm ') -or !($cancel -match 'Cancelled\. No changes made\.') -or (Test-Path $asi)) { throw "No install consent: $cancel" }
         Invoke-PlayerButton 'Install'
         $cancel = @(@('M',$testRoot,'N') | & "$Package/Uninstall.bat" --plain)
-        if (!$LASTEXITCODE -or !($cancel -match 'Cancelled') -or !(Test-Path $asi)) { throw "No uninstall consent: $cancel" }
+        if (!$LASTEXITCODE -or !($cancel -match 'Confirm ') -or !($cancel -match 'Cancelled\. No changes made\.') -or !(Test-Path $asi)) { throw "No uninstall consent: $cancel" }
         Invoke-PlayerButton 'Install'
         & $install -Runner $testRoot -Check
         Invoke-PlayerButton 'Uninstall'
