@@ -1,10 +1,22 @@
 # Run only against an extracted player ZIP and disposable mock runners.
 param([Parameter(Mandatory)][string]$Package,[Parameter(Mandatory)][string]$Sandbox)
 $ErrorActionPreference = 'Stop'
-# Windows PowerShell can prefix redirected input with a UTF-8 BOM. The
-# installer must receive the literal first answer "M", including on CI.
-$OutputEncoding = [Text.UTF8Encoding]::new($false)
 $base = (New-Item -ItemType Directory -Path (Join-Path $Sandbox ([guid]::NewGuid().ToString('N')))).FullName
+# Avoid Windows PowerShell's console-dependent native stdin encoding.
+# Send exactly three UTF-8 lines to the same .bat entry points a player runs.
+$buttonDriver = Join-Path $base 'button.py'
+@'
+import os, subprocess, sys
+package, button, answer = sys.argv[1:]
+assert button in ("Install", "Uninstall") and answer in ("Y", "N")
+data = ("M\r\n" + os.environ["ET_ROOT"] + "\r\n" + answer + "\r\n").encode("utf-8")
+result = subprocess.run([os.environ["ComSpec"], "/d", "/c", button + ".bat", "--plain"],
+                        cwd=package, input=data, timeout=120)
+sys.exit(result.returncode)
+'@ | Set-Content -LiteralPath $buttonDriver -Encoding ASCII
+function Invoke-TestButton([string]$Button, [string]$Answer) {
+    & "$Package/setup/python/python.exe" -I -B -X utf8 $buttonDriver $Package $Button $Answer
+}
 $install = Join-Path $Package 'installer/Install.ps1'
 $originalInstaller = [IO.File]::ReadAllBytes($install)
 $warning = Join-Path $Package 'installer/Warning.ps1'
@@ -146,7 +158,7 @@ try {
                 ConvertTo-Json | Set-Content "$env:APPDATA/$app/launcher-config.json" -Encoding UTF8
         }
         function Invoke-PlayerButton([string]$Button) {
-            $lines = @(@('M',$testRoot,'Y') | & "$Package/$Button.bat" --plain)
+            $lines = @(Invoke-TestButton $Button 'Y')
             if ($LASTEXITCODE -or !($lines -match 'DONE')) { throw "Button $Button failed. $lines" }
             if ((Get-ChildItem -LiteralPath $env:USERPROFILE -Force) -or !(Test-Path "$Package/Install.log") -or (Get-ChildItem $Package -Filter 'Work-*') -or
                 (Get-ChildItem $folder -Filter '*.bak') -or (Get-ChildItem $folder -Filter '*.tmp')) {
@@ -158,10 +170,10 @@ try {
         if ($testExe -in 'larp.exe','vodka.exe','vodka-continued.exe') {
             New-Item -ItemType File -Path "$testRoot/$([IO.Path]::GetFileNameWithoutExtension($testExe))-znver5.exe" | Out-Null
         }
-        $cancel = @(@('M',$testRoot,'N') | & "$Package/Install.bat" --plain)
+        $cancel = @(Invoke-TestButton 'Install' 'N')
         if (!$LASTEXITCODE -or !($cancel -match 'Confirm ') -or !($cancel -match 'Cancelled\. No changes made\.') -or (Test-Path $asi)) { throw "No install consent: $cancel" }
         Invoke-PlayerButton 'Install'
-        $cancel = @(@('M',$testRoot,'N') | & "$Package/Uninstall.bat" --plain)
+        $cancel = @(Invoke-TestButton 'Uninstall' 'N')
         if (!$LASTEXITCODE -or !($cancel -match 'Confirm ') -or !($cancel -match 'Cancelled\. No changes made\.') -or !(Test-Path $asi)) { throw "No uninstall consent: $cancel" }
         Invoke-PlayerButton 'Install'
         & $install -Runner $testRoot -Check
