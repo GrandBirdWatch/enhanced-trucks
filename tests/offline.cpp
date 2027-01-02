@@ -23,14 +23,24 @@
 namespace fake {
 using V = Vector3;
 Entity ped{1}, truck{2}, car{3}, sheet{4}, secondTruck{5}, secondCar{6}, driver;
+int scoopPassengers{};
 uint64_t fn, args[32], out[4], truckModel;
 int count, spawns, deletes, attaches, mode;
 float yaw, angle, velocity, carSpeed, carYaw, deck, carWidth, carLength;
 bool present, collision, attached, refuse, rayHit, misaligned;
+bool delayDockRelease{};
+int dockReleases{};
 bool obstacle, noRoad, original, ignoreCar, parkedTruck;
 bool sheetVisible, onSurface, hideMiss, transparent;
 bool oldSupport, ignoreSheet;
 bool rigid, trackStatic, trackCollisionOff;
+bool cargoDriver{};
+bool wheelProbe{};
+V hubs[4]{}, carV{}, spin{};
+int lifts{};
+int steerFrames{};
+bool playerInCargo{};
+float truckTurn{};
 int rigidCalls;
 uint64_t carModel;
 V mountRotation;
@@ -76,7 +86,7 @@ bool rightPresent{}, rightCollision{}, failRight{}, missRight{};
 bool shapedBed, shopRoof;
 alignas(64) unsigned char poses[48 + 96 * 4 + 4 * 4 + 4]{}, alt[sizeof poses]{}, rigHeader[0x1e0]{},
     altHeader[0x1e0]{};
-bool alternate{};
+bool alternate{}, reducedBed{}, missingRig{};
 constexpr int gearCount = 124;
 alignas(64) unsigned char gear[48 + 100*gearCount + 16]{}, gearHeader[0x1e0]{};
 bool gearTest{};
@@ -85,6 +95,8 @@ bool bindPose(Entity h, unsigned char *&rig, unsigned char *&data, int &total, i
     rig = (alternate || h == car) ? altHeader : rigHeader;
     data = (alternate || h == car) ? alt : poses;
     total = mapped = 4;
+    if (h == truck && missingRig) return false;
+    if (h == truck && reducedBed) mapped = 2;
     if (gearTest && h == car) {
         rig = gearHeader;
         data = gear;
@@ -224,9 +236,27 @@ int mapAdds{}, mapMoves{}, mapId{};
 Hash mapLabel{}, mapStyle{}, mapSprite{};
 V mapPos{};
 bool mapOwner{}, mapReady{};
+bool gpsBusy{}, gpsPending{};
+int gpsStarted{}, gpsStopped{};
 uint64_t *invoke() {
     Entity h = arg<Entity>(0);
     switch (fn) {
+    case vise::natives::PATH::_IS_PENDING_ROUTE_IN_GPS_SLOT: return result(gpsPending);
+    case vise::natives::PATH::_HAS_ROUTE_IN_GPS_SLOT:
+    case vise::natives::PATH::_GET_RENDER_ROUTE_IN_GPS_SLOT:
+        assert(count == 1 && arg<int>(0) == 2);
+        return result(gpsBusy);
+    case 0x5649534547505332ull:
+        assert(count == 4 && arg<int>(0) == 2 && arg<Hash>(1) == 0x0490DEB3u &&
+               !args[2] && arg<int>(3) == mapId && !gpsBusy && !gpsPending);
+        ++gpsStarted;
+        gpsBusy = true;
+        return result(1);
+    case vise::natives::PATH::_STOP_ROUTE_IN_GPS_SLOT:
+        assert(count == 1 && arg<int>(0) == 2 && mapId);
+        ++gpsStopped;
+        gpsBusy = false;
+        return out;
     case vise::natives::MAP::BLIP_ADD_FOR_COORDS:
         assert(count == 3 && !mapId);
         mapStyle = arg<Hash>(0);
@@ -299,6 +329,28 @@ uint64_t *invoke() {
     case 0x0F1DF8CF8EFCEE52ull:
         assert(h == car && (attached || (!rigid && !trackStatic && !trackCollisionOff)));
         return out;
+    case vise::natives::ENTITY::GET_ENTITY_VELOCITY:
+        assert(wheelProbe && count == 3 && arg<int>(2) == -1 && (h == truck || h == car));
+        return result(h == truck ? V{0,-velocity,0} : carV);
+    case vise::natives::ENTITY::GET_ENTITY_ROTATION_VELOCITY:
+        assert(wheelProbe && count == 2 && (h == car || h==truck));
+        if (h==truck) return result(V{0,0,truckTurn});
+        return result(spin);
+    case vise::natives::PED::IS_PED_A_PLAYER:
+        return result(h==ped || (h==Entity{83} && playerInCargo));
+    case vise::natives::VEHICLE::SET_VEHICLE_STEER_BIAS:
+        assert(wheelProbe && h==car && cargoDriver && !playerInCargo && count==3 && arg<float>(2)==0.f);
+        ++steerFrames;
+        return out;
+    case vise::natives::ENTITY::SET_ENTITY_VELOCITY:
+        assert(wheelProbe && count == 4 && h == car);
+        carV = arg<V>(2);
+        ++lifts;
+        return out;
+    case vise::natives::ENTITY::SET_ENTITY_ANGULAR_VELOCITY:
+        assert(wheelProbe && count == 4 && h == car);
+        spin = arg<V>(2);
+        return out;
     case 0x668E1BDBC2DA5019ull:
     case 0xFD52CBFD168644A9ull:
     case 0x098A5D55219FEBD4ull:
@@ -320,6 +372,12 @@ uint64_t *invoke() {
         hoodAngle = fn == 0x5B98DBEDAAF31C6Dull ? 1.f : 0.f;
         return out;
     case 0x3893EDB145357016ull:
+        if (h == car && !gearTest) {
+            const char *wheels[]{"wheel_lf","wheel_rf","wheel_lr","wheel_rr"};
+            for (int i=0; wheelProbe && i<4; ++i)
+                if (arg<unsigned>(2)==mule::labelHash(wheels[i],true)) return result(31+i);
+            return result(-1);
+        }
         if (h == car && gearTest) {
             for (int i=0; i<122; ++i)
                 if (mule::excavatorTracks::name(i,true) == arg<unsigned>(2)) return result(i+1);
@@ -335,6 +393,8 @@ uint64_t *invoke() {
                       : arg<unsigned>(2) == 0xa4f43033u ? 2
                                                         : -1);
     case 0xCB97E35A7D305AF1ull:
+        if (wheelProbe && h==car && args[2]>=31 && args[2]<=34)
+            return result(hubs[args[2]-31]);
         assert(h == truck && args[2] == 1);
         return result(V{});
     case 0x8BA6C1B45C849525ull:
@@ -418,7 +478,10 @@ uint64_t *invoke() {
     case 0xE5D157829F6B52FEull:
         return result(driver);
     case 0x9C8175D8D69C4A3Eull:
+        if (h == car && cargoDriver) return result(Entity{83});
         return result(h == driver ? ped : Entity{});
+    case 0x8832864DA60C0E9Aull:
+        return result(scoopPassengers);
     case 0xD1F0E9882BD42914ull:
         return result(h.valid() && (h != sheet || present) && (h != rightPlate || rightPresent));
     case 0x6DEF2C9A2589560Cull:
@@ -528,19 +591,28 @@ uint64_t *invoke() {
             arg<V *>(2)->z = 1.33f;
             return result(2);
         }
+        if (present && collision && mule::deckWidth::parkedView.support.sheet == sheet) {
+            *arg<int *>(1) = 1;
+            *arg<Entity *>(4) = onSurface && !ignoreCar ? car :
+                                rightPresent && rightCollision && probeStart.x > 0 ? rightPlate : sheet;
+            arg<V *>(2)->z = origin.z + .045f;
+            return result(2);
+        }
         if (present && collision && mule::preview.support.sheet == sheet) {
             if (!onSurface && hideMiss && !sheetVisible)
                 return result(2);
             float ahead =
                 -(probeStart.x - origin.x) * sinf(rot.z) + (probeStart.y - origin.y) * cosf(rot.z);
-            assert(fabsf(ahead / cosf(rot.x)) < 3.36f);
+            const bool outside = ahead / cosf(rot.x) < -3.36f;
+            if (outside && !onSurface) return result(2);
+            assert(fabsf(ahead / cosf(rot.x)) < (outside ? 4.02f : 3.36f));
             *arg<int *>(1) = 1;
             const bool right = rightPresent && rightCollision && probeStart.x > 0;
             if (right && missRight)
                 return result(2);
             *arg<Entity *>(4) = onSurface && !ignoreCar ? car : (right ? rightPlate : sheet);
             arg<V *>(2)->z =
-                origin.z + ahead * tanf(rot.x) + .045f / cosf(rot.x) + (onSurface ? 1.f : 0.f);
+                origin.z + ahead * tanf(rot.x) + .045f / cosf(rot.x) + (onSurface && !ignoreCar ? 1.f : 0.f);
             return result(2);
         }
         if (!driver.valid() && !parkedTruck && !mule::r.truck.valid()) {
@@ -645,7 +717,9 @@ uint64_t *invoke() {
         return out;
     case 0xC6FD67CD328ED51Cull:
         assert(h == car && count == 2 && attached);
-        attached = false;
+        ++dockReleases;
+        if (!delayDockRelease)
+            attached = false;
         return out;
     case 0x239E7047ECACEBD3ull:
         assert(h == car && arg<Entity>(2) == truck && count == 5 && arg<int>(4) == -1);
@@ -698,16 +772,77 @@ static void testDock() {
     input.items = 5;
     input.rows[0] = {keys, 1, 0, 3, 1, 0, 0};
     input.rows[1] = {keys + 1, 2, 3, 2, 4, 0, 1};
-    static int countSeen, forwarded, current;
-    dock::enabled = true;
+    static int countSeen, forwarded, current, options;
+    for (int fail = 1; fail <= 3; ++fail) {
+        int calls = 0, outstanding = fail - 1;
+        assert(!dock::installTab([&](size_t, auto, auto &, const char *) {
+            return ++calls == fail ? 0 : calls;
+        }, [&](int token) { assert(token == outstanding--); }));
+        assert(calls == fail && !outstanding);
+    }
+    int hooks = 0;
+    dock::enabled = dock::installTab([&](size_t rva, auto, auto &, const char *) {
+        return rva == 0x3758ae0 ? 0 : ++hooks;
+    }, [](int) { assert(false); });
+    assert(dock::enabled && hooks == 3);
+    puts("PASS Dock survives shared text conflict and rolls back missing mandatory hooks");
+    {
+        // A valid VM row still disappears when gamemodes sees an empty
+        // physical tow hook. The same native has nine unrelated call sites.
+        dock::State s{};
+        s.truck = truck;
+        s.eligible = s.shown = car;
+        s.verified = true;
+        s.releaseSlot = 5;
+        dock::TowCheck ticket{truck,car,120,0};
+        Entity result{};
+        auto queryTow = [&](uint32_t pc, Entity vehicle, uint64_t now=102) {
+            return dock::supplyLoad(ticket,s,now,pc,vehicle,result);
+        };
+        assert(!queryTow(0x1ae88c,truck));
+        for (auto pc : {0x23e867,0x23eb0d,0x23ecb3}) {
+            ticket.source=pc;
+            for (auto foreign : {0xa97,0x10b6e,0x1e78f,0x1845d,0x18659,0x74976,0x74ab7,0xc02e,0x2eed})
+                assert(!queryTow(foreign,truck) && !result.valid());
+            assert(!queryTow(0x1ae88c,secondTruck) && !queryTow(0x1ae88c,truck,121));
+            result=secondCar;
+            assert(!queryTow(0x1ae88c,truck) && result==secondCar);
+            result={};
+            s.moving=true;
+            assert(!queryTow(0x1ae88c,truck));
+            s.moving=false;
+            s.eligible=secondCar;
+            assert(!queryTow(0x1ae88c,truck));
+            s.eligible=car;
+            s.pending=dock::unhook;
+            assert(!queryTow(0x1ae88c,truck));
+            s.pending=-1;
+            assert(queryTow(0x1ae88c,truck) && result==car);
+            result={};
+        }
+        puts("PASS Dock post-build Tow Hook predicate, three list paths and nine unrelated script calls");
+    }
     dock::list = [](const Entity *, void *out) { dock::makeMenu(&input, out, out, nullptr); };
     dock::build = [](const dock::Menu *m, void *, void *, const void *) {
         countSeen = m->count;
         if (m == &input)
             return;
-        assert(m->count == 3 && !memcmp(m->rows, input.rows, 2 * sizeof(dock::Row)));
+        assert((m->count==3 || m->count==4) && !memcmp(m->rows, input.rows, 2 * sizeof(dock::Row)));
         auto row = m->rows[2];
-        assert(row.key->id == dock::action && row.count == 2 && row.first == 5 && m->items == 7);
+        options = m->items - input.items;
+        assert(row.key->id == dock::action && row.count == 2 && row.first == 5 &&
+               m->items == row.first + options);
+        assert((m->count==3 && options==2) || (m->count==4 && options==4));
+        if (m->count==4) {
+            auto &tile = m->rows[3];
+            assert(tile.key->id==0x98da7b25 && tile.key->flags==0x431b3730 && tile.count==2 &&
+                   tile.first==7 && tile.current==8);
+            const auto *unhook = m->options[tile.first], *keep = m->options[tile.current];
+            assert(unhook->id==0x82e01912 && unhook->description==0xc8295ae4 &&
+                   unhook->iconLow==0xa42219db && unhook->iconHigh==0x05bd811a);
+            assert(keep->id==0x7c28b6fc && keep->description==0xe19ef016 &&
+                   keep->iconLow==0xc4bdf551 && keep->iconHigh==0x42f7c548);
+        }
         const auto *up = m->options[row.first], *down = m->options[row.first+1];
         assert(up->iconLow == 0x50ad07cf && up->iconHigh == 0x8f08a364 && !up->texture);
         assert(down->iconLow == 0x0c28fac7 && down->iconHigh == 0x9938b082 && !down->texture);
@@ -733,8 +868,9 @@ static void testDock() {
     dock::confirm(&truck, 2, 1, 2);
     assert(forwarded == 3);
     auto select = [](int desired) {
-        dock::confirm(&truck, 2, desired, 1);
-        dock::confirm(&truck, 2, desired, 1);
+        int slot = desired==dock::unhook && dock::state.releaseSlot>=0 ? 3 : 2;
+        dock::confirm(&truck, slot, slot==3 ? 0 : desired, 1);
+        dock::confirm(&truck, slot, slot==3 ? 0 : desired, 1);
         dock::process();
         dock::process();
     };
@@ -758,6 +894,186 @@ static void testDock() {
     dock::process();
     dock::readList(&truck, &id);
     assert(current == 1 && preview.support.verified);
+    auto refresh = [&]() {
+        dock::identify(truck);
+        dock::readList(&truck, &id);
+        return options;
+    };
+    auto queueRelease = [&]() {
+        assert(refresh() == 4 && current == 1);
+        assert(dock::state.slot==2 && dock::state.releaseSlot==3);
+        dock::confirm(&truck, 2, dock::unhook, 1);
+        dock::confirm(&truck, 3, 1, 1);
+        assert(dock::state.pending==-1);
+        dock::confirm(&truck, 3, 0, 1);
+        dock::confirm(&truck, 3, 0, 1);
+        dock::confirm(&truck, 2, 0, 1);
+        assert(dock::state.pending == dock::unhook);
+    };
+    assert(refresh() == 2);
+    load = {truck, car, carModel, 0, 0, 0, false, truckModel};
+    attached = true;
+    assert(refresh() == 2);
+    load.confirmed = true;
+    attached = false;
+    assert(refresh() == 2);
+    attached = true;
+    velocity = 3;
+    assert(refresh() == 2);
+    velocity = 0;
+    preview.closing = true;
+    assert(refresh() == 2);
+    preview.closing = false;
+    r.mode = Lower;
+    assert(refresh() == 2);
+    r.mode = Idle;
+    dock::Copy boundary{};
+    input.items = 126;
+    assert(boundary.append(input, true, true) && boundary.menu.items == 128 && boundary.menu.rows[2].count == 2);
+    input.items = 125;
+    assert(boundary.append(input,true,true) && boundary.menu.count==3 && boundary.menu.items==127);
+    input.items = 124;
+    assert(boundary.append(input, true, true) && boundary.menu.items == 128 &&
+           boundary.menu.rows[2].count==2 && boundary.menu.rows[3].count==2);
+    input.count = 31;
+    assert(boundary.append(input,true,true) && boundary.menu.count==32 && boundary.menu.items==126);
+    input.count = 2;
+    keys[1].id = TrackUnhook::title;
+    assert(boundary.append(input,true,true) && boundary.menu.count==3);
+    keys[1].id = dock::towHook;
+    assert(boundary.append(input,true,true) && boundary.menu.count==3 && boundary.releaseSlot==-1);
+    keys[1].id = 0xacac4f74;
+    input.items = 5;
+    {
+        // Live MB2-10: 4 headlight states and two states per remaining row.
+        dock::Menu stock = input;
+        stock.rows[0] = {keys,1,0,4,3,0,3};
+        for (int j=1; j<7; ++j) stock.rows[j]={keys+1,1,2+2*j,2,2+2*j,0,3};
+        for (int n : {6,7}) {
+            stock.items=2+2*n;
+            stock.count=n;
+            assert(boundary.append(stock,true,true));
+            assert(boundary.menu.count==n+2 && boundary.menu.items==stock.items+4);
+            assert(boundary.bedSlot==6 && boundary.releaseSlot==5);
+            auto &release = boundary.menu.rows[boundary.releaseSlot];
+            assert(release.key->id==0x98da7b25 && release.count==2 && release.current==release.first+1);
+            assert(boundary.menu.options[release.current-1]->id==0x82e01912);
+            assert(!memcmp(&boundary.menu.rows[7],&stock.rows[5],(n-5)*sizeof(dock::Row)));
+        }
+        assert(!memcmp(&boundary.menu.rows[8],&stock.rows[6],sizeof(dock::Row)));
+        auto oldState = dock::state;
+        auto oldChoose = dock::choose;
+        static int nativeIndex = -1;
+        dock::choose=[](const Entity *,int which,int,int){ nativeIndex=which; };
+        dock::state.slot=6;
+        dock::state.releaseSlot=5;
+        dock::state.stockCount=7;
+        dock::confirm(&truck,7,0,1);
+        assert(nativeIndex==5 && dock::state.pending==-1);
+        dock::confirm(&truck,8,0,1);
+        assert(nativeIndex==6 && dock::state.pending==-1);
+        dock::confirm(&car,8,0,1);
+        assert(nativeIndex==8);
+        dock::state=oldState;
+        dock::choose=oldChoose;
+        puts("PASS MB2-10 six/seven stock Dock rows, native Tow Hook catalogue and original action routing");
+    }
+    {
+        // PID 8260, 1.0.2.1. The VM refreshes the selected tile three
+        // times. An omitted Tow Hook produces 1 % 0 before confirm runs.
+        auto clickRead = [&](uint32_t pc) {
+            options = 0;
+            dock::readListAt(&truck, &id, pc);
+            assert(options == 4 && countSeen == 4);
+            assert(dock::selection.truck == truck && dock::selection.release == 3);
+            assert(!dock::selectorRead && !dock::query.valid() && !dock::check.car.valid());
+        };
+        assert(refresh() == 4 && preview.active() && !preview.closing);
+        clickRead(0x1dfb22);
+        velocity = .3f;
+        dock::identify(truck);
+        clickRead(0x16669b);
+        clickRead(0x16669b);
+        dock::confirm(&truck,3,0,1);
+        assert(dock::state.pending == -1 && !dock::state.shown.valid() && forwarded == 3);
+        assert(refresh() == 2); // actual list still hides an unsafe action
+        velocity = 0;
+        assert(refresh() == 4);
+        dock::identify({});
+        clickRead(0x1dfb22);
+        clickRead(0x16669b);
+        dock::confirm(&truck,3,0,1);
+        assert(dock::state.pending == -1 && forwarded == 3);
+        dock::lastMenuTruck = {}; // new generation, previous tile still cached
+        dock::identify(truck);
+        clickRead(0x1dfb22);
+        clickRead(0x16669b);
+        dock::confirm(&truck,3,0,1);
+        assert(dock::state.pending == -1 && !dock::state.shown.valid());
+        assert(refresh() == 4);
+        clickRead(0x1dfb22);
+        clickRead(0x16669b);
+        clickRead(0x16669b);
+        dock::confirm(&truck,3,0,1);
+        assert(dock::state.pending == dock::unhook && dock::state.requested == car);
+        clickRead(0x1dfb22);
+        clickRead(0x16669b);
+        dock::confirm(&truck,3,0,1);
+        driver = car;
+        dock::process();
+        assert(!dockReleases && attached && !preview.closing && forwarded == 3);
+        driver = truck;
+        puts("PASS Dock stale Tow Hook selector retains two options across motion, seat loss, reload and duplicate input");
+    }
+    queueRelease();
+    driver = car;
+    dock::process();
+    driver = truck;
+    queueRelease();
+    dock::identify({});
+    dock::process();
+    queueRelease();
+    velocity = 3;
+    dock::process();
+    velocity = 0;
+    queueRelease();
+    preview.closing = true;
+    dock::process();
+    preview.closing = false;
+    queueRelease();
+    load.car = secondCar;
+    load.confirmed = false;
+    dock::process();
+    load.car = car;
+    load.confirmed = true;
+    assert(!dockReleases && attached && !preview.closing);
+    delayDockRelease = true;
+    queueRelease();
+    dock::process();
+    assert(dockReleases == 1 && load.mount.releasing && !securedForSlide(truck, load));
+    assert(refresh() == 2);
+    select(dock::unhook);
+    monitor(1.1f, preview.lowered, load, true);
+    assert(dockReleases == 1 && attached && !load.mount.releasing && securedForSlide(truck, load));
+    delayDockRelease = false;
+    queueRelease();
+    dock::process();
+    dock::process();
+    assert(dockReleases == 2 && !attached && !load.car.valid() && preview.lowered.blocked == car);
+    assert(refresh() == 2 && preview.active() && !preview.closing);
+    const auto oldModel = carModel;
+    carModel = Excavator;
+    rigid = true;
+    load = {truck, car, carModel, 0, 0, 0, true, truckModel};
+    recoverTrackMount(load);
+    assert(trackStatic && load.mount.active);
+    queueRelease();
+    dock::process();
+    dock::process();
+    assert(!rigid && !trackStatic && !trackCollisionOff && !load.car.valid() && dockReleases == 2);
+    assert(preview.lowered.blocked == car && refresh() == 2 && !preview.closing);
+    carModel = oldModel;
+    puts("PASS Dock separate bed and unhook tiles, native and tracked release, retry, stale seat, motion and slot limits");
     onSurface = true;
     select(0);
     assert(!preview.closing);
@@ -767,6 +1083,15 @@ static void testDock() {
     for (int i = 0; i < 70; ++i)
         preview.tick(load, .05f);
     assert(!preview.active());
+    load = {truck, car, carModel, 0, 0, 0, true, truckModel};
+    attached = delayDockRelease = true;
+    assert(refresh() == 4 && !current);
+    select(dock::unhook);
+    assert(dockReleases == 3 && attached && !preview.active() && refresh() == 2);
+    attached = delayDockRelease = false;
+    monitor(.2f, r, load);
+    assert(!load.car.valid() && r.blocked == car && refresh() == 2);
+    r.blocked = {};
     keys[0].id = 0x12345678;
     dock::readList(&truck, &id);
     assert(countSeen == 2 && dock::state.slot == -1);
@@ -794,7 +1119,7 @@ static void testBuckMe() {
     int calls = 0;
     int64_t balance = 570;
     auto read = [&](bool refresh) {
-        assert(refresh == (tx.state == State::Submitted));
+        assert(!refresh); // no script-heap search, even during repeated readback
         return balance;
     };
     auto book = [&](int amount) {
@@ -963,6 +1288,7 @@ struct ActivityFixture {
     }
     bool write(Ptr a, const void *data, size_t size) {
         assert(a + size <= sizeof mem);
+        if (a == failOnce) { failOnce = 0; return false; }
         memcpy(mem + a, data, size);
         return true;
     }
@@ -982,22 +1308,26 @@ struct ActivityFixture {
     }
     unsigned failOnce{};
     bool install(Ptr a, Ptr val) {
-        if (a == failOnce) { failOnce = 0; return false; }
-        put(a, val); return true;
+        return write(a, &val, sizeof val);
     }
     unsigned total{21};
     int focus{3};
-    void render(unsigned first = 0) {
+    void render(unsigned first = 0, bool rotate = false) {
         assert(total == word(0x7118) && total == word(0x7218));
         ++refreshes;
         put(0x514, 18u); put(0x518, Ptr(0x9800)); put(0x534, focus);
+        put(0x528, first); put(0x538, total);
         put(0x308, Ptr(0x9600)); put(0x310, 18u); put(0x9608, 18u);
         for (unsigned i = 0; i < 18; ++i) {
             const auto j = i + first;
             assert(j < total && word(0x8028 + 4 * j) == j && word(0x8128 + 4 * j) == j);
             const auto obj = row(j);
-            put(0x9628 + 8 * i, obj);
-            put(0x9820 + 0x30 * i, word(obj + 12));
+            // Tab definitions bound the cache lookup, regardless of how
+            // many rows the renderer requests.
+            const auto cell = rotate ? j % 18 : i;
+            const bool reachable = j < word(0x5510) && word(0x5628 + 20 * j) == word(obj + 8);
+            if (reachable) put(0x9628 + 8 * cell, obj);
+            put(0x9820 + 0x30 * i, reachable ? word(obj + 12) : 0u);
         }
     }
     mule::delivery::activityIndex::Change refresh(int wanted) {
@@ -1026,9 +1356,20 @@ struct ActivityFixture {
         put(0x400, Ptr(0x660)); put(0x678, 0x4EAF4AFEu);
         put(0x514, 3u); put(0x520, 0x2E7CBED6u); put(0x534, 2u);
         put(0x718, 0xE4BF15E8u); put(0x818, 0x3529322Bu); put(0x870, 40u);
-        put(0x918, 0x92918902u); put(0xA18, 0xF22A9866u);
+        put(0x918, 0x92918902u); put(0x970, 24u); put(0xA18, 0xF22A9866u);
         put(0x110, Ptr(0x7000)); put(0x218, Ptr(0x7000));
         put(0x7000, Ptr(0x7400)); put(0x7418, 0xE8802125u);
+        put(0x7470, 72u); put(0x670, 80u);
+        put(0x7038, ~0u); put(0x7040, 3u);
+        put(0x7008, Ptr(0x5000)); put(0x5000, Ptr(0x5b00)); put(0x5b18, 0xF9CD4DDFu);
+        put(0x5018, Ptr(0x5100)); put(0x5020, Ptr(0x5200));
+        put(0x5100, Ptr(0x700)); put(0x5108, 9u); put(0x5134, 0x573A3700u);
+        put(0x5200, Ptr(0x700)); put(0x5208, 9u); put(0x5240, Ptr(0x5300));
+        put(0x5300, Ptr(0x5900)); put(0x5918, 0x94706673u);
+        put(0x5318, 0x573A3700u); put(0x5328, Ptr(0x5500));
+        put(0x5500, Ptr(0x5a00)); put(0x5a18, 0xB9AC33BAu); put(0x5508, Ptr(0x5600));
+        put(0x5510, total); put(0x5514, total); put(0x138, total - 7);
+        put(0x5600, Ptr(0x700)); put(0x5608, 32u); put(0x5610, Ptr(20));
         put(0x7030, Ptr(0x7300)); put(0x7300, Ptr(0x7800)); put(0x7818, 0xCED72472u);
         put(0x7020, Ptr(0x7100)); put(0x7028, Ptr(0x7200));
         put(0x7100, Ptr(0x7500)); put(0x7518, 0xCC69351Eu);
@@ -1047,6 +1388,8 @@ struct ActivityFixture {
             const auto wrapper = makeRow(0x7700);
             const unsigned layout = i == 0 || i == 17 ? 0xF88D8992u : heading ? 0x7A5C560Du : 0x994B3E98u;
             put(wrapper + 8, r); put(wrapper + 16, layout); put(r + 12, layout);
+            put(r + 8, 1000u + i); put(0x5628 + 20 * i, 1000u + i);
+            put(0x5630 + 20 * i, heading ? 1u : i == 0 || i == 17 ? 7u : 3u);
             put(0x8028 + 4 * i, i); put(0x8128 + 4 * i, i);
             put(0x8228 + 24 * i, mule::delivery::activityIndex::Entry{i, ~0u, i, 0, wrapper});
         }
@@ -1055,7 +1398,182 @@ struct ActivityFixture {
 };
 
 static void testTransportActivities() {
+    {
+        using namespace mule::delivery::activityIndex;
+        ActivityFixture live(23);
+        const Offers offers{{31,32,33,34,35}};
+        auto reset = [&](unsigned n, int focus) {
+            live.total = n;
+            live.render(focus == -3 ? n - 18 : 0, true);
+        };
+        auto added = board(live, offers, 0, 23, 2, reset);
+        assert(added.total == 29 && added.tailLayout == markerTemplate && live.word(0x138) == 21);
+        assert(live.word(live.row(23) + 8) == sectionTitle);
+        for (unsigned i=0; i<5; ++i) assert(live.word(live.row(24+i)+32) == 31+i);
+        assert(board(live, offers, 0, 29, -3, reset).total == 29);
+        live.put(0x7310, 1u);
+        unsigned nested = 0;
+        board(live, {}, 0, 6, 0, [&](unsigned n, int) { nested = n; });
+        assert(nested == 6 && live.word(0x5510) == 29);
+        live.put(0x7310, 0u);
+        live.put(0x7218, 0u);
+        auto reopen = [&](unsigned n, int focus) {
+            if (!live.word(0x7218)) {
+                assert(n == 23 && live.word(0x5510) == 23);
+                live.put(0x7218, n); live.put(0x7118, n); live.put(0x7114, n);
+                for (unsigned i = 23; i < 29; ++i) {
+                    live.put(0x8128 + 4*i, ~0u);
+                    live.put(0x8228 + 24*i, Entry{});
+                }
+            }
+            reset(n, focus);
+        };
+        assert(board(live, offers, 0, 29, 2, reopen).total == 29);
+        assert(board(live, Offers{{0,42}}, 0, 29, 2, reset).total == 25);
+        assert(board(live, {}, 0, 25, 2, reset).total == 23);
+        live.refuseRow = true;
+        assert(board(live, offers, 0, 23, 2, reset).total == 23 && live.word(0x138) == 16);
+        puts("PASS Activities transport section, repeat, partial offers, removal and allocation rollback");
+    }
     using namespace mule::delivery::activityIndex;
+    {
+        ActivityFixture live(23);
+        constexpr int id = 243230;
+        live.put(live.row(22) + 16, 0xD2CF556Eu); // Nightlife
+        const auto last = live.row(22);
+        assert(live.refresh(id) == Change::Added);
+        // Exact 0.9.62 failure: the list ends at Nightlife, the last
+        // descriptor is empty and ring slot 5 still shows Animal Crackers.
+        live.put(0x5510, 23u);
+        live.put(0x5628 + 23 * 20, Definition{});
+        live.put(0x138, 16u);
+        live.render(6, true);
+        assert(live.ptr(0x9628 + 4 * 8) == last && live.ptr(0x9628 + 5 * 8) == live.row(5));
+        assert(live.word(0x9820 + 17 * 0x30) == 0);
+        Snapshot snap{};
+        Hash layout{};
+        assert(inspect(live, id, snap) && !checkWindow(live, snap, layout));
+        auto reset = [&](unsigned n, int focus) {
+            live.focus = focus;
+            live.total = live.word(0x7218);
+            live.render(focus == -3 ? n - 18 : 0, true);
+        };
+        const auto repaired = refresh(live, id, 23, 4, reset);
+        assert(repaired.total == 24 && repaired.tailLayout == markerTemplate && live.focus == 4);
+        assert(live.word(0x5510) == 24 && live.word(0x138) == 17);
+        assert(live.word(0x7038) == ~0u && live.word(0x5628 + 23 * 20) == mule::delivery::dispatchTitle);
+        live.put(0x7038, 19u);
+        live.render(6, true);
+        assert(inspect(live, id, snap) && checkWindow(live, snap, layout) && layout == markerTemplate);
+        assert(live.ptr(0x9628 + 4 * 8) == last && live.ptr(0x9628 + 5 * 8) == live.row(23));
+        assert(live.word(0x9820 + 17 * 0x30) == markerTemplate);
+        assert(refresh(live, 0, 24, 23, reset).total == 23 && live.focus == 22);
+        assert(live.word(0x5510) == 23 && live.word(0x138) == 16 && live.row(22) == last);
+        assert(!live.word(0x5628 + 23 * 20) && live.word(0x7038) == 19u);
+        for (unsigned field : {0x5510u, 0x138u, 0x5628u + 23 * 20}) {
+            live.failOnce = field;
+            assert(live.refresh(id) == Change::Failed && live.word(0x5510) == 23 &&
+                   live.word(0x138) == 16 && live.word(0x7218) == 23 && !live.ptr(0x8238 + 24 * 23));
+        }
+        live.put(0x5628 + 5 * 20, 123u);
+        assert(live.refresh(id) == Change::Failed && live.word(0x5510) == 23);
+        puts("PASS Nightlife followed by VT in the 18-cell ring, legacy count repair, focus and rollback");
+    }
+    {
+        ActivityFixture live(23);
+        assert(live.refresh(77) == Change::Added);
+        live.put(0x7118, 0u); live.put(0x7218, 0u); // stock clears its cache on group exit
+        live.put(0x8238 + 24 * 23, uintptr_t(0));
+        live.put(0x8128 + 4 * 23, ~0u);
+        unsigned calls = 0;
+        const auto result = refresh(live, 88, 24, 5, [&](unsigned n, int f) {
+            if (!calls++) {
+                assert(n == 23 && live.word(0x5510) == 23 && !live.word(0x5628 + 20 * 23));
+                live.put(0x7114, n); live.put(0x7118, n); live.put(0x7218, n);
+            }
+            live.total = n;
+            live.focus = f;
+            live.render(f == -3 ? n - 18 : 0, true);
+        });
+        assert(calls == 3 && result.tailLayout == markerTemplate && result.total == 24);
+        assert(live.word(0x5510) == 24 && live.word(live.row(23) + 32) == 88 && live.focus == 5);
+        puts("PASS returning from a group with an empty cache rebuilds exactly one VT definition and wrapper");
+    }
+    {
+        // The game's group lookup is indexed independently of the display
+        // cache. Simulate two adjacent race groups and a 24-row native list.
+        ActivityFixture live(24);
+        live.put(live.row(4) + 16, 0x271EFE56u); // Hit and Run Vice City
+        live.put(live.row(5) + 16, 0x15A914E9u); // Animal Crackers
+        uintptr_t stock[24]{};
+        for (unsigned i = 0; i < 24; ++i) stock[i] = live.row(i);
+        live.put(0x138, 17u);
+        auto reset = [&](unsigned n, int selection) {
+            // A second native refresh still requests 24 even with VT cached.
+            live.total = live.word(0x7218);
+            live.focus = selection;
+            live.put(0x538, n);
+            live.render(selection == -3 ? n - 18 : 0);
+        };
+        for (int selected : {4, 5, -3, 4, 5, -3}) {
+            auto result = refresh(live, 330769, 24, selected, reset);
+            assert(result.total == 25 && result.slot == 24 && live.focus == selected);
+            assert(live.word(0x138) == 18 && live.word(0x5510) == 25 && live.word(0x538) == 25);
+            for (unsigned i = 0; i < 24; ++i) assert(live.row(i) == stock[i]);
+            if (selected == -3) {
+                assert(result.layout == markerTemplate && !strcmp(result.status, "VT bound"));
+                assert(live.ptr(0x9628 + 17 * 8) == live.row(24));
+                // Simulate a 0.9.61 cache surviving a hot reload.
+                const auto vt = live.ptr(0x8238 + 24 * 24);
+                for (unsigned i = 24; i > 3; --i)
+                    live.put(0x8238 + i * 24, live.ptr(0x8238 + (i - 1) * 24));
+                live.put(0x8238 + 3 * 24, vt);
+                continue;
+            }
+            assert(live.word(live.ptr(0x9628 + 8 * selected) + 16) == live.word(stock[selected] + 16));
+            live.put(0x7310, 1u);
+            const unsigned children = selected == 4 ? 2 : 5;
+            auto nested = refresh(live, 330769, children, 0, [&](unsigned n, int f) {
+                assert(n == children && !f);
+            });
+            assert(!strcmp(nested.status, "nested list skipped"));
+            live.put(0x7310, 0u);
+        }
+        const auto gone = refresh(live, 0, 24, 4, reset);
+        assert(gone.total == 24 && live.focus == 4);
+        for (unsigned i = 0; i < 24; ++i) assert(live.row(i) == stock[i]);
+        puts("PASS Hit and Run Vice City and Animal Crackers keep native indexes through scrolling, back and legacy reload");
+    }
+    for (int fault : {0, 1, 2, 3, 4}) {
+        ActivityFixture live(24);
+        auto reset = [&](unsigned n, int selection) {
+            live.total = n;
+            live.focus = selection;
+            live.render(n - 18);
+            if (n != 25) return;
+            if (fault == 0) live.put(0x9628 + 12 * 8, uintptr_t(0));
+            if (fault == 1) live.put(0x9820 + 17 * 0x30, 0u);
+            if (fault == 2) live.put(0x9628 + 3 * 8, live.row(9));
+            if (fault == 3) {
+                live.put(0x514, 17u);
+                live.put(0x310, 17u);
+            }
+            if (fault == 4) {
+                live.put(0x7114, 24u);
+                live.put(0x7118, 24u);
+                live.put(0x7218, 24u);
+                live.put(0x8238 + 24 * 24, uintptr_t(0));
+                live.put(0x8128 + 4 * 24, ~0u);
+            }
+        };
+        const auto result = refresh(live, 330769, 24, -3, reset);
+        assert(!strcmp(result.status, fault == 4 ? "tail discarded, restored native count" :
+                                                  "invalid window, restored native list"));
+        assert(result.total == 24 && live.focus == -3 && live.refreshes == 3);
+        assert(live.word(0x5510) == 24 && live.word(0x138) == 17);
+        for (unsigned i = 0; i < 18; ++i) assert(live.ptr(0x9628 + i * 8) == live.row(i + 6));
+    }
+    puts("PASS Activities missing row, empty template, duplicate, short window and discarded tail recover stock rows");
     {
         ActivityFixture race;
         race.put(0x7310, 1u);
@@ -1065,7 +1583,7 @@ static void testTransportActivities() {
         for (unsigned n : {2u, 4u, 5u, 17u, 21u}) {
             const auto sub = refresh(race, 306698, n, 0, [&](unsigned rows, int focus) {
                 assert(rows == n && focus == 0); ++calls;
-            }, [](uintptr_t) { assert(false); });
+            });
             assert(!strcmp(sub.status, "nested list skipped") && sub.total == n);
         }
         assert(calls == 5 && !race.refreshes && race.word(0x7218) == 21);
@@ -1088,16 +1606,17 @@ static void testTransportActivities() {
                 live.total = (calls == 2 && complete) ? 22 : 18;
                 live.put(0x7114, live.total); live.put(0x7118, live.total); live.put(0x7218, live.total);
             } else {
-                assert(selection == 1 && n == (complete ? 23u : 22u));
+                assert(selection == (complete && calls == 3 ? -3 : 1) && n == (complete ? 23u : 22u));
                 if (complete) live.total = n;
             }
             live.render(selection == -3 ? live.total - 18 : 0);
+            live.put(0x538, n);
         };
-        auto result = refresh(live, 306698, 22, 1, reset, [](uintptr_t addr) { assert(addr == 0x138); });
-        assert(calls == 3 && live.focus == 1 && live.word(0x514) == 18);
+        auto result = refresh(live, 306698, 22, 1, reset);
+        assert(calls == (complete ? 4u : 3u) && live.focus == 1 && live.word(0x514) == 18);
         if (complete) {
-            assert(result.slot == 2 && result.layout == markerTemplate && result.total == 23);
-            assert(live.row(22) == last && live.word(0x138) == 16);
+            assert(result.slot == 22 && !result.layout && result.total == 23);
+            assert(live.row(21) == last && live.word(0x138) == 16 && result.tailLayout == markerTemplate);
         } else {
             assert(!result.layout && live.row(21) == last && live.word(0x138) == 15);
         }
@@ -1111,8 +1630,6 @@ static void testTransportActivities() {
         live.put(0x7218, 0u);
         live.put(0x514, 0u);
         live.put(0x138, 14u);
-        unsigned notifications{};
-        auto notify = [&](uintptr_t field) { assert(field == 0x138); ++notifications; };
         auto reset = [&](unsigned n, int selection) {
             if (!live.refreshes) {
                 assert(n == 21 && selection == 3 && !live.word(0x7218));
@@ -1121,21 +1638,21 @@ static void testTransportActivities() {
             }
             live.total = n;
             live.focus = selection;
-            live.render();
+            live.render(selection == -3 ? n - 18 : 0);
         };
-        const auto added = refresh(live, 291595, 21, 3, reset, notify);
-        assert(added.loaded == 21 && added.total == 22 && added.slot == 2);
-        assert(added.layout == markerTemplate && !strcmp(added.status, "VT bound"));
-        assert(live.focus == 4 && live.refreshes == 2 && live.word(0x514) == 18);
-        assert(live.word(0x138) == 15 && notifications == 1);
-        const auto same = refresh(live, 291595, 22, -2, reset, notify);
-        assert(same.layout == markerTemplate && live.refreshes == 3 && live.focus == -2);
-        const auto gone = refresh(live, 0, 22, 4, reset, notify);
-        assert(gone.total == 21 && live.focus == 3 && live.refreshes == 5);
-        assert(live.word(0x138) == 14 && notifications == 2);
+        const auto added = refresh(live, 291595, 21, 3, reset);
+        assert(added.loaded == 21 && added.total == 22 && added.slot == 21);
+        assert(!added.layout && !strcmp(added.status, "VT last page verified"));
+        assert(live.focus == 3 && live.refreshes == 3 && live.word(0x514) == 18);
+        assert(live.word(0x138) == 15);
+        const auto same = refresh(live, 291595, 22, -2, reset);
+        assert(!same.layout && live.refreshes == 4 && live.focus == -2);
+        const auto gone = refresh(live, 0, 22, 4, reset);
+        assert(gone.total == 21 && live.focus == 4 && live.refreshes == 6);
+        assert(live.word(0x138) == 14);
         live.put(0x118, 0u);
-        assert(!refresh(live, 291595, 21, 3, reset, notify).status && live.refreshes == 6);
-        assert(live.total == 21 && notifications == 2);
+        assert(!refresh(live, 291595, 21, 3, reset).status && live.refreshes == 7);
+        assert(live.total == 21 && live.word(0x138) == 14);
         puts("PASS Activities reset fills empty model before VT insert, rebind, repeat, removal and tab change");
     }
     {
@@ -1145,7 +1662,7 @@ static void testTransportActivities() {
             assert(n == 21 && f == -1);
             ++calls;
             blank.put(0x7218, 0u);
-        }, [](uintptr_t) { assert(false); });
+        });
         assert(!strcmp(unchanged.status, "layout mismatch after fill") && calls == 1);
         assert(!unchanged.loaded && !unchanged.layout && blank.word(0x7118) == 21);
         puts("PASS Activities still-empty model after reset stays untouched");
@@ -1177,30 +1694,32 @@ static void testTransportActivities() {
     vm.refuseRow = true;
     assert(vm.refresh(12) == Change::Failed && !vm.ptr(0x8238 + 21 * 24));
     vm.refuseRow = false;
-    vm.failOnce = 0x8238 + 9 * 24;
+    vm.failOnce = 0x8128 + 21 * 4; // fail while publishing the new hash bucket
     assert(vm.refresh(12) == Change::Failed && vm.total == 21);
     for (unsigned i = 0; i < 21; ++i) assert(vm.row(i) == original[i]);
     vm.put(0x8128 + 21 * 4, 7u);
     assert(vm.refresh(12) == Change::Failed && !vm.refreshes);
     vm.put(0x8128 + 21 * 4, ~0u);
-    assert(vm.refresh(12) == Change::Added && vm.total == 22 && vm.focus == 4);
-    assert(vm.word(vm.row(2) + 32) == 12 && vm.word(vm.row(2) + 36) == 12);
+    assert(vm.refresh(12) == Change::Added && vm.total == 22 && vm.focus == 3);
+    assert(vm.word(vm.row(21) + 32) == 12 && vm.word(vm.row(21) + 36) == 12);
     Snapshot shown;
-    assert(inspect(vm, 12, shown) && shown.headings == 7 && shown.slot == 2);
-    assert(descriptor(vm, shown, 12) == markerTemplate);
+    Hash layout{};
+    assert(inspect(vm, 12, shown) && shown.headings == 7 && shown.slot == 21);
+    assert(checkWindow(vm, shown, layout) && !layout);
     assert(vm.refresh(12) == Change::None && vm.refreshes == 1);
     vm.render(4);
-    assert(!descriptor(vm, shown, 12) && vm.ptr(0x9628 + 17 * 8) == original[20]);
+    assert(checkWindow(vm, shown, layout) && layout == markerTemplate && vm.ptr(0x9628 + 16 * 8) == original[20]);
     vm.render(1);
-    assert(descriptor(vm, shown, 12) == markerTemplate);
-    for (unsigned i = 0; i < 21; ++i) assert(vm.row(i + (i >= 2)) == original[i]);
-    puts("PASS Activities 21 total, 18 visible, 7 headings, VT before races and original tail after scrolling");
+    assert(checkWindow(vm, shown, layout) && !layout);
+    for (unsigned i = 0; i < 21; ++i) assert(vm.row(i) == original[i]);
+    puts("PASS Activities 21 total, 18 visible, 7 headings, VT at tail and stock positions after scrolling");
     vm.focus = -2;
     assert(vm.refresh(45) == Change::Added && vm.focus == -2 && vm.total == 22);
-    assert(inspect(vm, 45, shown) && descriptor(vm, shown, 45) == markerTemplate);
-    assert(!descriptor(vm, shown, 12));
+    vm.render(4);
+    assert(inspect(vm, 45, shown) && checkWindow(vm, shown, layout) && layout == markerTemplate);
+    assert(shown.existing == 45 && vm.word(vm.row(21) + 36) == 45);
     vm.focus = 4;
-    assert(vm.refresh(0) == Change::Removed && vm.total == 21 && vm.focus == 3);
+    assert(vm.refresh(0) == Change::Removed && vm.total == 21 && vm.focus == 4);
     for (unsigned i = 0; i < 21; ++i) assert(vm.row(i) == original[i]);
     vm.put(original[0] + 32, 45u);
     assert(vm.refresh(45) == Change::None && vm.refresh(0) == Change::None);
@@ -1215,7 +1734,7 @@ static void testTransportDialogue() {
     auto say = [&](const char *line, int ms) {
         assert(ms >= 2000 && strlen(line) < 192);
         if (!calls)
-            assert(strstr(line, u8"门口的车") && strstr(line, u8"泥地俱乐部汽修场"));
+            assert(strstr(line, u8"标记的车") && strstr(line, u8"泥地俱乐部汽修场"));
         if (calls == 1)
             assert(strstr(line, u8"你："));
         if (calls == 2)
@@ -1230,6 +1749,9 @@ static void testTransportDialogue() {
     assert(talk.tick(.5f, false, say) && calls == 2);
     assert(talk.tick(2.5f, false, say) && calls == 3);
     assert(!talk.tick(5.f, false, say) && !talk.handle && calls == 3);
+    talk.start(nullptr, mule::delivery::deliveryShop(4).displayName(), 2400,
+               mule::delivery::fleet[3].displayName());
+    assert(strstr(talk.lines[0], u8"哨兵") && strstr(talk.lines[0], u8"海岸汽车养护店"));
     for (unsigned i = 0; i < unsigned(uiText::Locale::Count); ++i) {
         uiText::selected = uiText::Locale(i);
         talk.start(nullptr, mule::delivery::deliveryShop(0).displayName());
@@ -1266,6 +1788,15 @@ static void testTransportMarker() {
     previous.sprite = 0x4D535052;
     previous.label = dispatchTitle;
     assert(previous.matches(0x20000, 1085, site));
+    previous.style = contactStyle;
+    previous.sprite = transport::cargoSprite;
+    for (auto key : depotTitles) {
+        previous.label = key;
+        assert(previous.matches(0x20000, 1085, site));
+    }
+    previous.label = 0xDEDE6F51u;
+    assert(!previous.matches(0x20000, 1085, site));
+    previous.label = dispatchTitle;
     previous.pending = 1;
     assert(!previous.matches(0x20000, 1085, site));
     auto dispatch = [&](uint64_t now) { marker.update(Input::Dispatch, site, 0x9BA1AEFEu, now); };
@@ -1275,7 +1806,7 @@ static void testTransportMarker() {
     assert(mapAdds == 1 && !marker.id);
     dispatch(2500);
     assert(mapId == 2 && mapLabel == 0x9BA1AEFEu && mapPos.x == site.x && mapPos.y == site.y);
-    assert(mapStyle == 0x3010C163 && mapSprite == labelHash("BLIP_MISSION_UNKNOWN", true));
+    assert(mapStyle == 0x3010C163 && mapSprite == labelHash("BLIP_VEHICLE_CARGO", true));
     assert(strstr(lastMessage, "dispatch marker id=2"));
     dispatch(5000); // Another script sees the coords even though it does not own the marker.
     assert(mapAdds == 2);
@@ -1294,8 +1825,23 @@ static void testTransportMarker() {
     assert(mapMoves == 1 && mapPos.x == site.x + 1.f && mapAdds == 4);
     marker.update(Input::None, {}, 0, 8000);
     assert(!mapId && !marker.id);
+    gpsBusy = true;
+    marker.update(Input::Drop, site, 0, 8100);
+    marker.update(Input::None, {}, 0, 8200);
+    assert(!gpsStarted && !gpsStopped && gpsBusy);
+    gpsBusy = false;
+    gpsPending = true;
+    marker.update(Input::Drop, site, 0, 8400);
+    assert(!gpsStarted);
+    gpsPending = false;
+    marker.update(Input::Drop, site, 0, 10500);
+    marker.update(Input::Drop, site, 0, 13000);
+    assert(gpsStarted == 1 && marker.gps.reported);
+    marker.update(Input::None, {}, 0, 13100);
+    assert(gpsStopped == 1 && !gpsBusy);
+    puts("PASS VT GPS busy and pending slots, route readback and stop before blip removal");
 #ifdef VISE_GAMEUI_API_VERSION
-    static int styles, sprites, titles;
+    static int titles;
     auto &api = marker.offer.api;
     api.version = VISE_GAMEUI_API_VERSION;
     api.size = sizeof api;
@@ -1309,37 +1855,13 @@ static void testTransportMarker() {
         --titles;
         return VISE_OK;
     };
-    api.map_sprite_add = [](void *, const vise_gameui_map_sprite_v1 *img, Hash *out) {
-        assert(img->width == 128 && img->height == 128 && img->shape == VISE_GAMEUI_MAP_SPRITE_FRAME_NONE);
-        assert(img->rgba && !img->rgba[3] && img->rgba[(70 * 128 + 95) * 4 + 3] == 255);
-        ++sprites;
-        *out = 0x4D535052;
-        return VISE_OK;
-    };
-    api.map_style_add = [](void *, const vise_gameui_map_style_v1 *look, Hash *out) {
-        assert(look->parent_style == 0x3010C163 && look->sprite == 0x4D535052 && !look->category);
-        assert(look->flags == VISE_GAMEUI_MAP_STYLE_SCALE && look->scale == 1.2f);
-        ++styles;
-        *out = 0x12345678;
-        return VISE_OK;
-    };
-    api.map_style_remove = [](void *, Hash style) {
-        assert(!mapId && style == 0x12345678);
-        --styles;
-        return VISE_OK;
-    };
-    api.map_sprite_remove = [](void *, Hash sprite) {
-        assert(!styles && sprite == 0x4D535052);
-        --sprites;
-        return VISE_OK;
-    };
     dispatch(8100);
-    assert(mapStyle == 0x12345678 && !mapSprite && mapLabel == dispatchTitle);
+    assert(mapStyle == contactStyle && mapSprite == transport::cargoSprite && mapLabel == dispatchTitle);
     mapId = 0;
     dispatch(11000);
-    assert(mapStyle == 0x12345678 && mapLabel == dispatchTitle && styles == 1 && sprites == 1 && titles == 1);
+    assert(mapStyle == contactStyle && mapSprite == transport::cargoSprite && mapLabel == dispatchTitle && titles == 1);
     marker.update(Input::Pickup, site, 42, 11100);
-    assert(mapStyle == objectiveStyle && mapLabel == 42 && !styles && !sprites && !titles);
+    assert(mapStyle == objectiveStyle && mapLabel == 42 && !mapSprite && !titles);
     marker.update(Input::None, {}, 0, 11200);
     puts("PASS VT activity icon, title, reload, release and objective transition");
 #endif
@@ -1375,35 +1897,115 @@ static void testForecourt() {
     assert(request.finish(true, false) == CargoRequest::Result::Load);
     puts("PASS parked cargo, pending greeting, cancellation, leaving and debug pickup");
     assert(deliveryShop(0).label == 0xDEDE6F51u && deliveryShop(1).label == 0x22818A74u &&
-           deliveryShop(2).label == 0x4AF2946Eu && &deliveryShop(3) == &deliveryShop(0));
+           deliveryShop(2).label == 0x4AF2946Eu && &deliveryShop(9) == &deliveryShop(0));
+    for (unsigned i = 0; i < depotCount; ++i) {
+        assert(nearestDepot(originAt(i).pos) == i);
+        unsigned seen = 0;
+        for (unsigned j = 0; j < stopCount; ++j) {
+            const unsigned index = depots[i].stops[j];
+            assert(index < std::size(deliveryShops) && !(seen & (1u << index)));
+            seen |= 1u << index;
+            assert(destination(i,j).label != originAt(i).label && destination(i,j).displayName());
+            const Site yard = unloadSite(i,j);
+            assert(yard.label == destination(i,j).label);
+            const float separation = distance(yard.pos, destination(i,j).pos);
+            assert(separation > 9.f && separation < 65.f);
+            assert(shipment(i,j).model && quote(i,j) > 600);
+            transport::Order priced;
+            priced.begin();
+            priced.baseFare = quote(i,j);
+            priced.initial = {1,1,true};
+            priced.lowest = {.5f,.5f,true};
+            priced.settle();
+            assert(priced.due == priced.baseFare / 2);
+        }
+        assert(&destination(i,0) == &destination(i,stopCount));
+    }
+    const auto stockyard = unloadSite(2,0);
+    assert(stockyard.label == 0xF780CAA4u && fabsf(stockyard.pos.x + 267.41f) < .1f);
+    puts("PASS VT 40 routes, separate unloading approaches, Stockyard driveway and damage-adjusted quotes");
     const auto door = dispatcherEntrance.pos;
     Vector3 npc{};
     int checks = 0;
     assert(!findDispatcherSpot(dispatcherEntrance, npc, [&](Vector3 p) {
-        assert(distance(p, door) < 2.f);
+        assert(distance(p, door) < 3.f);
         ++checks;
         return false;
     }));
-    assert(checks == 4);
+    assert(checks == 10);
     assert(findDispatcherSpot(dispatcherEntrance, npc, [](Vector3 &) { return true; }));
     assert(distance(door, npc) == 0.f);
     const Vector3 lo{-1.f,-2.4f,-.4f}, hi{1.f,2.4f,1.f};
     Site bay{};
-    int centers = 0, corners = 0;
-    assert(findCargoSpace(bay, lo, hi, [&](Vector3 p, float radius) {
-        if (radius > 1.f) {
-            assert(distance(p, npc) < 9.f && distance(p, npc) > 4.f);
-            ++centers;
-            return true;
-        }
-        return ++corners != 4; // Last corner of the first bay extends onto the road.
-    }));
-    assert(centers == 2 && corners == 8 && bay.heading == dispatcherEntrance.heading);
-    assert(!findCargoSpace(bay, lo, hi, [](Vector3 &, float) { return false; }));
+    auto clear = [](V, V) { return true; };
+    auto flat = [](Vector3 &, float) { return true; };
+    const auto &first = parking[0][0];
+    int corners = 0;
+    assert(!findCargoSpace(bay, lo, hi, [&](Vector3 &, float radius) {
+        return radius > 1.f || ++corners != 6; // exit blocked after all four corners passed
+    }, clear, first, false));
+    int lines = 0;
+    assert(!findCargoSpace(bay, lo, hi, flat, [&](V, V) { return ++lines != 12; }, first, false));
+    assert(!findCargoSpace(bay, lo, hi, [](Vector3 &, float) { return false; }, clear, first, false));
     assert(!findCargoSpace(bay, lo, hi, [](Vector3 &p, float r) {
         if (r < 1.f) p.z += 1.f;
         return true;
-    }));
+    }, clear, first, false));
+    assert(!findCargoSpace(bay, lo, hi, flat, clear, parking[mudClub][0], false));
+    assert(!findCargoSpace(bay, lo, {1.f,4.f,1.f}, flat, clear, first, false));
+    unsigned painted = 0;
+    for (unsigned i = 0; i < depotCount; ++i) {
+        if (i == mudClub) continue;
+        for (const auto &slot : parking[i]) {
+            assert(distance(originAt(i).pos, slot.pos) < 65.f);
+            assert(distance(slot.pos, {-2679.51f,4040.07f,23.78f}) > 3.5f);
+            if (&slot == &parking[2][4] || &slot == &parking[2][6]) {
+                for (bool reverse : {false,true})
+                    assert(!findCargoSpace(bay, lo, hi, flat, clear, slot, reverse));
+                continue;
+            }
+            for (bool reverse : {false,true}) {
+                bay.model = shipment(i, 0).model;
+                assert(findCargoSpace(bay, lo, {1.f,2.f,1.f}, flat, clear, slot, reverse));
+                const float c = cosf(bay.heading), s = sinf(bay.heading);
+                assert(distance({bay.pos.x + s*.2f, bay.pos.y - c*.2f, 0}, slot.pos) < .001f);
+                assert(bay.model == shipment(i, 0).model && atCargoLot(bay.pos, slot.pos));
+                assert((cosf(bay.heading - slot.heading) < 0) == reverse);
+            }
+            ++painted;
+        }
+    }
+    assert(painted == 30 && !withinStall(parking[4][0].pos,parking[4][1].pos));
+    assert(!atCargoLot(door, first.pos) && withinStall(first.pos,first.pos));
+    for (unsigned depot = 0; depot < depotCount; ++depot) {
+        const auto anchor = originAt(depot);
+        assert(paintedCount(depot) == (depot == mudClub ? 0u : 8u));
+        assert(cargoAttempts(depot) == 2 * (paintedCount(depot) + 50));
+        unsigned available = 0;
+        for (unsigned attempt = 0; attempt < cargoAttempts(depot); ++attempt) {
+            const unsigned index = attempt / 2;
+            const bool marked = index < paintedCount(depot);
+            const unsigned extra = marked ? 0 : index - paintedCount(depot);
+            const auto slot = marked ? parking[depot][index] :
+                              yardSpace(anchor, extra < 2 ? extra : extra - 2, extra < 2);
+            const bool reverse = (attempt & 1) != 0;
+            if (!marked) {
+                assert(findCargoSpace(bay, lo, hi, flat, clear, slot, reverse));
+                assert(atCargoLot(bay.pos, anchor.pos));
+                int probes = 0;
+                assert(!findCargoSpace(bay, lo, hi, flat, [&](V,V) { return ++probes != 14; }, slot, reverse));
+            }
+            // Every stripe and neighbour occupied, inner yard blocked. Only
+            // a reversed car in the outer ring has a clear departure path.
+            auto open = [&](V &p, float r) {
+                return r < 1.f || (!marked && distance(p, anchor.pos) > 16.f);
+            };
+            if (findCargoSpace(bay, lo, hi, open, [&](V,V) { return reverse; }, slot, reverse))
+                ++available;
+        }
+        assert(available == 16);
+    }
+    puts("PASS VT 30 eligible painted stalls, two blocked at Vice and five full lots with blocked inner yard and reversed outer exits");
     puts("PASS Wyatt door, parked car footprint, blocked bays and public shop rotation");
 }
 
@@ -1621,7 +2223,8 @@ static void testBasketOperator() {
         Hash keys[10]{}, labels[10]{};
         bool valid[10]{}, done{};
         int holdMs{}, worldCreated{}, worldRemoved{}, worldId{}, worldHoldMs{};
-        bool worldReady{}, worldDone{};
+        bool worldReady{}, worldDone{}, hudTap{}, down{}, pressed{}, disabled{};
+        int standard{}, masks{};
         V worldOffset{};
         float worldRadius{};
     } ui;
@@ -1658,17 +2261,27 @@ static void testBasketOperator() {
         case ActionLabel:
         case GrantAction:
         case vise::natives::PLAYER::_REQUEST_INTERACTION_PRIORITY: assert(id==u.worldId); break;
+        case vise::natives::PAD::IS_CONTROL_PRESSED:
+        case vise::natives::PAD::IS_CONTROL_JUST_PRESSED:
+            assert(!id && c->args[1]==0x5d1bfa76u);
+            c->returns[0]=hash==vise::natives::PAD::IS_CONTROL_PRESSED ? u.down : u.pressed;
+            break;
+        case vise::natives::PAD::DISABLE_CONTROL_ACTION:
+            assert(!id && c->args[1]==0x3e6aacf1u && c->args[2]);
+            ++u.masks;
+            break;
         case hud::UI_PROMPT_SET_HOLD_MODE: u.holdMs=int(c->args[1]); break;
         case hud::_UI_PROMPT_HAS_HOLD_MODE_COMPLETED: c->returns[0]=u.done; break;
         case hud::UI_PROMPT_SET_TEXT: u.labels[id] = Hash(c->args[1]); break;
         case hud::_UI_PROMPT_END_REGISTRATION: u.valid[id] = true; break;
-        case hud::_UI_PROMPT_IS_VALID:
-        case hud::_UI_PROMPT_IS_PROMPT_ENABLED: c->returns[0] = u.valid[id]; break;
+        case hud::_UI_PROMPT_IS_VALID: c->returns[0]=u.valid[id]; break;
+        case hud::_UI_PROMPT_IS_JUST_PRESSED: assert(u.valid[id]); c->returns[0]=u.hudTap; break;
+        case hud::_UI_PROMPT_IS_PROMPT_ENABLED: c->returns[0] = u.valid[id] && !u.disabled; break;
         case hud::_UI_PROMPT_SET_VISIBLE: assert(u.valid[id] && c->args[1]); ++u.visible; break;
         case hud::_UI_PROMPT_DELETE: assert(u.valid[id]); u.valid[id] = false; ++u.removed; break;
         case hud::_UI_PROMPT_SET_TYPE:
-        case hud::_UI_PROMPT_SET_ENABLED:
-        case hud::_UI_PROMPT_SET_STANDARD_MODE: break;
+        case hud::_UI_PROMPT_SET_ENABLED: break;
+        case hud::_UI_PROMPT_SET_STANDARD_MODE: ++u.standard; break;
         default: assert(false);
         }
         return VISE_OK;
@@ -1705,19 +2318,56 @@ static void testBasketOperator() {
     entry.hide();
     assert(ui.created==8 && ui.removed==8 && ui.worldCreated==ui.worldRemoved);
     ui = {};
-    DiggerRelease release{};
-    ui.done = true;
-    assert(!release.poll(true,.016f));
-    assert(ui.keys[1]==handbrake && ui.labels[1]==0xa60aa1fa && ui.holdMs==800);
-    ui.done = false;
-    assert(!release.poll(false,.016f) && !release.poll(true,.016f));
-    ui.done = true;
-    assert(release.poll(true,.016f));
+    TrackUnhook release{};
+    const Entity carrier{72};
+    auto tap=[&](bool digger=true){return release.poll(hingeTruck,{carrier},digger,.016f);};
+    ui.down=ui.pressed=true;
+    assert(!tap() && ui.standard==1 && ui.masks==1 && !ui.holdMs && !ui.worldCreated);
+    assert(ui.keys[1]==0x5d1bfa76u && ui.labels[1]==0xa60aa1fau);
+    ui.pressed=false;
+    assert(!tap());
+    ui.down=false;
+    assert(!tap());
+    ui.down=ui.pressed=ui.hudTap=true;
+    assert(tap() && !release.row.id && ui.removed==1);
+    assert(!tap());
     release.clear();
-    assert(!release.poll(true,.016f));
+    assert(!tap());
+    ui.down=ui.pressed=ui.hudTap=false;
+    assert(!tap());
+    ui.down=ui.pressed=true;
+    assert(tap()); // PAD-only short tap.
+    const int masks=ui.masks;
+    ui.down=ui.pressed=false;
+    assert(!tap(false));
+    for (int i=0;i<240;++i) {
+        ui.hudTap=true;
+        assert(!release.poll(hingeTruck,{carrier,"park jitter",true},false,.016f));
+        ui.hudTap=false;
+        ui.disabled=i%7==0;
+        assert(!tap(false));
+        assert(ui.created==4 && ui.removed==3 && release.row.id==4);
+    }
+    ui.disabled=false;
+    assert(!tap(false));
+    ui.hudTap=true;
+    assert(tap(false) && ui.masks==masks && !ui.worldCreated);
+    ui.hudTap=false;
+    assert(!tap(false));
+    for(int i=0;i<15;++i)
+        assert(!release.poll(hingeTruck,{carrier,"moving",true},false,.016f));
+    assert(!release.row.id);
+    assert(!tap(false));
+    assert(!release.poll(hingeTruck,{{},"deck moving"},false,.016f) && !release.row.id);
+    assert(!tap(false));
+    ui.valid[release.row.id]=false;
+    assert(!tap(false) && !release.row.id);
+    for(int i=0;i<25;++i) assert(!tap(false) && !release.row.id);
+    for(int i=0;i<10;++i) assert(!tap(false));
+    assert(release.row.id && ui.created==8);
     release.clear();
-    assert(ui.created==2 && ui.removed==2 && !ui.worldCreated);
-    puts("PASS B3000 native release prompt, initial hold, focus loss, no D-pad action");
+    assert(ui.created==ui.removed+1 && !ui.worldCreated);
+    puts("PASS tracked cargo short D-pad tap, B3000 conflict, 240 jitter cycles, disabled HUD, stale handle and cleanup");
     puts("PASS basket hinge world action, native HUD fallback and hold across a moving hinge");
     game::host = saved;
     puts("PASS basket native HUD registration, modifier labels, rotation and cleanup");
@@ -1755,7 +2405,321 @@ static void testBasketOperator() {
     puts("PASS basket standing recovery uses rotated elevated floor and releases ragdoll restriction");
 }
 
+static void testFreightStraps() {
+    namespace rc=mule::reelCargo;
+    using S=rc::Status;
+    using F=rc::Freight;
+    // VISE tracked trailer + _ADD_PROP_SET_FOR_VEHICLE(37124911).
+    uint32_t set[0xA0/4]{};
+    set[0x94/4]=0x4f040107; set[0x2c/4]=30;
+    auto read=[&](unsigned off){return set[off/4];};
+    for (uint32_t tag:{0u,0xf225a922u}) {
+        set[0x9c/4]=tag;
+        assert(rc::ownedCount(0x4f040107,read)==30);
+        assert(!rc::ownedCount(0x4f040108,read));
+    }
+    set[0x2c/4]=257;
+    assert(!rc::ownedCount(0x4f040107,read));
+    set[0x2c/4]=0;
+    assert(!rc::ownedCount(0x4f040107,read));
+    F row;
+    row.trailer={1}; row.group={2}; row.vehicleKey=rc::Trailer; row.layout=0x37124911;
+    constexpr uint64_t tiles=0xaaec1f999f587892ull;
+    row.parts={{{3},1,tiles,{-.7f,4.44f,.5f}},{{4},2,tiles,{.7f,4.44f,.5f}}};
+    row.bands={{0xae5a8d1b,11,{}},{0x7b622727,11,{}}};
+    for (int b=0;b<2;++b) {
+        for (int j:{1,0,1,0}) assert(row.link(b,row.find(j+1,tiles)));
+        assert(row.bands[b].loads.size()==2 && !row.link(b,row.find(1,rc::Ratchet)));
+        for (int side:{-1,1}) {
+            V pin{side*1.58f,b?4.08f:4.87f,.13f};
+            int i=int(row.parts.size());
+            row.parts.push_back({{unsigned(i+3)},uint64_t(i+1),rc::Ratchet,pin});
+            row.handles.push_back({b,i,pin});
+        }
+    }
+    row.complete();
+    for (int i=0;i<4;++i) assert(row.closest(row.handles[i].pin)==i);
+    F shared;
+    shared.parts={row.parts[0],row.parts[2],row.parts[3]};
+    shared.bands={{1,10,{}},{2,10,{}}};
+    shared.handles={{0,1,{-1.54f,4.87f,.13f}},{1,1,{-1.54f,4.26f,.13f}}};
+    shared.complete();
+    assert(shared.closest({-2,4.26f,0})==1 && shared.closest({-2,4.87f,0})==0);
+    assert(shared.bands[0].holds(0) && shared.bands[1].holds(0));
+    F spare;
+    spare.parts={row.parts[0],row.parts[1],row.parts[2],row.parts[4]};
+    spare.bands={{1,10,{}}};
+    spare.handles={{0,2,spare.parts[2].home}};
+    spare.complete();
+    assert(spare.handles.size()==2 && spare.handles[1].part==3 && spare.bands[0].loads.empty());
+    static F *load;
+    load=&row;
+    static unsigned group=2;
+    static int refuse=0, grants=0;
+    static unsigned fixed[2]={1,1};
+    static rc::Strap belts[2]={{S::Present,0},{S::Present,0}};
+    row.mock=[](int b,int change) {
+        if (change>=0) belts[b].mode=static_cast<unsigned char>(change);
+        return belts[b];
+    };
+    auto previous=game::host;
+    vise_host_api_v1 api{};
+    api.invoke_native=[](void*,uint64_t hash,vise_native_ctx_v1* c) {
+        namespace e=vise::natives::ENTITY;
+        c->return_count=2;
+        int h=int(c->args[0]);
+        switch (hash) {
+        case mule::RegisterAction: c->returns[0]=101; break;
+        case mule::GrantAction: assert(h==101); ++grants; break;
+        case e::DOES_ENTITY_EXIST: c->returns[0]=1; break;
+        case 0x6DEF2C9A2589560Cull: c->returns[0]=h==1?rc::Trailer:load->parts[h-3].modelKey; break;
+        case rc::props::_GET_VEHICLE_PROP_SET: c->returns[0]=group; break;
+        case e::GET_ENTITY_ATTACHED_TO:
+        case e::IS_ENTITY_ATTACHED: c->returns[0]=h>4 ? 1 : fixed[h-3]; break;
+        case e::DOES_ENTITY_HAVE_PHYSICS: c->returns[0]=1; break;
+        case e::DETACH_ENTITY: if (refuse!=h) fixed[h-3]=false; break;
+        case e::ATTACH_ENTITY_TO_ENTITY: if (refuse!=h) fixed[h-3]=true; break;
+        case e::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS:
+        case e::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS: {
+            V v{};
+            memcpy(&v,c->args+2,sizeof v);
+            if (h>=3) {
+                auto p=load->parts[h-3].home;
+                v={v.x+p.x,v.y+p.y,v.z+p.z};
+            }
+            memcpy(c->returns,&v,sizeof v);
+            break;
+        }
+        default: break;
+        }
+        return VISE_OK;
+    };
+    game::host=&api;
+    auto pick=[&](int i){return row.selectAt(row.handles[i].pin);};
+    rc::Control ctl{};
+    for (int i=0;i<4;++i) {
+        ctl.poll(pick(i),Ped{42});
+        ctl.delay=0;
+        ctl.poll(pick(i),Ped{42});
+        assert(grants==i+1 && ctl.world.id==101 && ctl.pending.index<0);
+        ctl.clearAction();
+    }
+    puts("PASS tagged and untagged trailer ownership, both sides grant native prompts without input");
+    for (int cycle=0;cycle<10;++cycle) {
+        auto a=pick(0),b=pick(2);
+        assert(a.release && b.release && row.start(a));
+        assert(!row.finish(a,2.f));
+        belts[0]={S::Disabled,1};
+        assert(row.finish(a,1.f) && fixed[0] && fixed[1]);
+        if (!cycle) {
+            refuse=3;
+            assert(row.start(b));
+            belts[1]={S::Disabled,1};
+            assert(row.finish(b,1.f) && fixed[0] && fixed[1] && belts[1].mode==0);
+            belts[1]={S::Present,0};
+            refuse=0;
+        }
+        assert(row.start(b));
+        belts[1]={S::Disabled,1};
+        assert(row.finish(b,1.f) && !fixed[0] && !fixed[1]);
+        for (int k=0;k<2;++k) {
+            auto t=pick(2*k+1);
+            assert(!t.release && row.start(t) && fixed[0] && fixed[1]);
+            belts[k]={S::Loading,3};
+            assert(!row.finish(t,2.f));
+            belts[k]={S::Present,3};
+            assert(row.finish(t,1.f) && pick(2*k).release);
+        }
+    }
+    // Pipe stacks 7/8 on cargo 62fb20da were detached for one frame,
+    // then the bed became the parent again without a secure completion.
+    rc::ReleasedLoads watch;
+    row.layout=0x62fb20da;
+    row.bands[0].key=0x57c33c46;
+    row.bands[1].key=0x229ad1f2;
+    belts[0]={S::Disabled,1};
+    watch.observe(row);
+    assert(watch.items.empty() && fixed[0] && fixed[1]);
+    belts[1]={S::Absent,0};
+    watch.observe(row);
+    assert(watch.items.empty());
+    belts[1]={S::Loading,1};
+    watch.observe(row);
+    assert(watch.items.empty());
+    belts[1]={S::Disabled,1};
+    for (int i=0;i<10;++i) watch.observe(row);
+    assert(watch.items.size()==2);
+    watch.tick(.016f,{});
+    assert(!fixed[0] && !fixed[1]);
+    for (int i=0;i<100;++i) watch.tick(.016f,{});
+    assert(watch.items[0].verified && watch.items[1].verified);
+    fixed[0]=1; fixed[1]=15; // another vehicle took the second stack
+    watch.tick(.016f,{});
+    assert(!fixed[0] && fixed[1]==15 && watch.items.size()==1);
+    fixed[1]=0;
+    auto secure=pick(0);
+    assert(row.start(secure));
+    watch.tick(.25f,secure);
+    assert(fixed[0] && fixed[1]);
+    belts[0]={S::Loading,3};
+    assert(!row.finish(secure,1.f));
+    watch.tick(.25f,secure);
+    assert(fixed[0] && fixed[1]);
+    belts[0]={S::Present,3};
+    assert(row.finish(secure,.5f));
+    watch.tick(.20f,{});
+    assert(watch.items.empty() && fixed[0] && fixed[1]);
+    belts[0]={S::Disabled,1};
+    watch.observe(row);
+    group=8;
+    watch.tick(.1f,{});
+    assert(watch.items.empty() && fixed[0] && fixed[1]);
+    group=2;
+    watch.observe(row);
+    watch.tick(.1f,{});
+    assert(!fixed[0] && !fixed[1]);
+    secure=pick(0);
+    assert(row.start(secure));
+    belts[0]={S::Absent,3};
+    assert(row.finish(secure,-.1f));
+    assert(!fixed[0] && !fixed[1] && belts[0].mode==1);
+    fixed[0]=fixed[1]=1;
+    belts[0]=belts[1]={S::Present,3};
+    puts("PASS cargo14 and pipe rows, late bed relatch, recovery, other vehicle, secure and timeout");
+    auto a=pick(0);
+    assert(row.start(a) && row.finish(a,-.1f) && belts[0].mode==3 && fixed[0] && fixed[1]);
+    assert(row.start(a));
+    group=8;
+    assert(row.finish(a,2.f) && fixed[0] && fixed[1] && !row.start(a));
+    game::host=previous;
+    puts("PASS freight straps, paired roof tiles, shared ratchets, spare handles, rollback and timeout");
+}
+
+static void testCableReels() {
+    namespace rc=mule::reelCargo;
+    using S=rc::Status;
+    rc::Rack rack{};
+    for (int i=11;i>=0;--i) {
+        assert(rack.map({100u+unsigned(i)},rc::Ratchet,rc::pin(i)));
+        assert(rc::closest(rc::pin(i))==i);
+        assert(!rack.map({7},rc::Ratchet,rc::pin(i)));
+    }
+    assert(rc::closest({0,1,0})==-1);
+    for (int b=4;b>=0;--b) {
+        assert(rack.map({10u+unsigned(b)},rc::positions[b].key,rc::positions[b].center));
+        for (int j=0;j<b;++j) assert(rc::strapKeys[j]!=rc::strapKeys[b]);
+    }
+    constexpr unsigned keys[]{0xc957f625,0xa417aba5,0x5bd79b2a,0x665eb038,0x665eb038,0x70a244bf};
+    for (int i=0;i<12;++i) {
+        rc::Target t{{1},{2},rack.buckles[i],rack.reels[rc::belts[i%6].reel],i};
+        assert(rc::strapKeys[t.bay()]==keys[i%6]);
+        const auto latched=rc::choose(t,true,{S::Present,0});
+        assert(latched.release);
+        assert(rc::choose(t,true,{S::Loading,1}).index<0);
+        auto open=rc::choose(t,false,{S::Disabled,1});
+        assert(open.index==i && !open.release);
+        // Regression: the game re-parented the reel without recreating its strap.
+        assert(rc::choose(t,true,{S::Disabled,1})==open);
+        assert(rc::choose(t,true,{S::Absent,0})==open);
+        assert(rc::choose(t,true,{S::Loading,3}).index<0);
+        assert(rc::choose(t,true,{S::Absent,3})==open);
+        assert(rc::choose(t,true,{S::Present,3})==latched);
+        assert(rc::choose(t,true,{}).index<0);
+        t.group.b++;
+        assert(!(rc::choose(t,true,{S::Present,3})==latched));
+    }
+    puts("PASS cable reel ratchets, native straps, streaming and automatic reattachment");
+    struct Sim {
+        bool fixed=true;
+        unsigned group=2;
+        int detach{},attach{};
+        rc::Strap belt{S::Present,0};
+    };
+    static Sim sim;
+    const auto previous=game::host;
+    vise_host_api_v1 api{};
+    api.invoke_native=[](void*,uint64_t hash,vise_native_ctx_v1* c) {
+        namespace e=vise::natives::ENTITY;
+        c->return_count=2;
+        switch (hash) {
+        case e::DOES_ENTITY_EXIST:
+        case e::DOES_ENTITY_HAVE_PHYSICS: c->returns[0]=1; break;
+        case 0x6DEF2C9A2589560Cull: c->returns[0]=c->args[0]==1?rc::Trailer:rc::Large; break;
+        case rc::props::_GET_VEHICLE_PROP_SET: c->returns[0]=sim.group; break;
+        case e::GET_ENTITY_ATTACHED_TO:
+        case e::IS_ENTITY_ATTACHED: c->returns[0]=sim.fixed; break;
+        case e::DETACH_ENTITY: ++sim.detach; sim.fixed=false; break;
+        case e::ATTACH_ENTITY_TO_ENTITY: ++sim.attach; sim.fixed=true; break;
+        case e::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS:
+        case e::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS: {
+            V v{};
+            memcpy(&v,c->args+2,sizeof v);
+            if (hash==e::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS) {
+                auto p=rc::positions[3].center;
+                v={v.x+p.x,v.y+p.y,v.z+p.z};
+            }
+            memcpy(c->returns,&v,sizeof v);
+            break;
+        }
+        default: break;
+        }
+        return VISE_OK;
+    };
+    game::host=&api;
+    rc::mockStrap=[](Entity tr,Entity g,int bay,int change) {
+        assert(tr==Entity{1} && g==Entity{2} && bay==3);
+        if (change>=0) sim.belt.mode=static_cast<unsigned char>(change);
+        return sim.belt;
+    };
+    rc::Control ctl{};
+    rc::Target t{{1},{2},{3},{4},4,true};
+    for (int i=0;i<10;++i) {
+        ctl.begin(t);
+        ctl.feedback(.2f);
+        assert(sim.fixed && sim.belt.mode==1 && sim.detach==i+(i+1)/2);
+        sim.belt.status=S::Disabled;
+        ctl.feedback(.1f);
+        assert(!sim.fixed && sim.detach==i+1+(i+1)/2);
+        sim.fixed=(i%2==0);
+        ctl.loose.tick(1.1f,ctl.pending);
+        ctl.feedback(1.1f);
+        assert(ctl.pending.index<0 && !sim.fixed && strstr(lastMessage,"release confirmed=1"));
+        auto secure=rc::choose(t,sim.fixed,sim.belt);
+        assert(!secure.release);
+        ctl.begin(secure);
+        assert(sim.fixed && sim.belt.mode==3 && sim.attach==i+1);
+        sim.belt.status=S::Loading;
+        ctl.feedback(1.f);
+        assert(ctl.pending.index==4);
+        sim.belt.status=S::Present;
+        ctl.feedback(.1f);
+        assert(ctl.pending.index<0 && strstr(lastMessage,"secure confirmed=1"));
+        ctl.loose.tick(.2f,ctl.pending);
+        assert(ctl.loose.items.empty() && sim.fixed);
+    }
+    ctl.begin(t);
+    ctl.feedback(3.5f);
+    assert(sim.fixed && sim.belt.mode==0 && strstr(lastMessage,"release confirmed=0"));
+    sim.belt={S::Absent,0};
+    ctl.begin(rc::choose(t,true,sim.belt));
+    ctl.feedback(3.5f);
+    assert(sim.fixed && sim.belt.mode==1 && strstr(lastMessage,"secure confirmed=0"));
+    ctl.begin(rc::choose(t,true,sim.belt));
+    sim.group=12;
+    ctl.feedback(.1f);
+    assert(ctl.pending.index<0 && strstr(lastMessage,"group changed"));
+    ctl.reset();
+    rc::mockStrap=nullptr;
+    game::host=previous;
+    puts("PASS 10 native strap cycles, re-seat, delayed restore, timeout and group replacement");
+}
+
+#include "npc-payment.inc"
+#include "npc-prompt.inc"
+#include "npc-release.inc"
 int main() {
+    testCableReels();
+    testFreightStraps();
     testBasketOperator();
     testBuckMe();
     testTransportOrders();
@@ -1769,11 +2733,40 @@ int main() {
         return VISE_OK;
     };
     game::host = &api;
+    testNpcPayment();
+    testNpcPrompt();
+    testNpcRelease();
     testTransportActivities();
     testTransportDialogue();
     testTransportMarker();
     testForecourt();
     testDispatcherInteraction();
+    start();
+    truckModel = Benson;
+    bedId = BensonTransport;
+    assert(!settings::externalSteel);
+    step(2,Toggle);
+    step(2,ForcePlate);
+    driver = {};
+    carAt = {1.8f,steelControlY,0};
+    assert(station(truck) == Station::Outside && !atSteelControl(truck));
+    steelCommand(.05f,Lever,truck);
+    assert(r.mode == Idle && !present && !spawns);
+    carAt = {1.8f,deckControlY(),0};
+    assert(station(truck) == Station::Deck);
+    settings::externalSteel = true;
+    carAt = {1.8f,steelControlY,0};
+    assert(station(truck) == Station::SteelLever);
+    driver = truck;
+    step(80,ForcePlate);
+    assert(r.mode == Ready && collision);
+    settings::externalSteel = false;
+    driver = {};
+    assert(station(truck) == Station::SteelLever && atSteelControl(truck));
+    step(80,Lever);
+    assert(r.mode == Idle && !present && station(truck) == Station::Outside);
+    settings::externalSteel = true;
+    puts("PASS external steel default off, U/force/lever blocked, slide retained, safe stow after disable");
     start();
     truckModel = Benson;
     assert(!workshopBlocked(truck));
@@ -1804,7 +2797,13 @@ int main() {
     assert(!workshopBlocked(truck));
     bedId = BensonTransport;
     assert(workshopAccess({}, 3) < 0 && workshopAccess(truck, 1) < 0);
+    assert(workshopAccess({}, 4) < 0);
     workshopOnline = true;
+    assert(workshopAccess({}, 4) == 1);
+    assert(workshopAccess({}, 5) < 0);
+    workshopPreviewFree = true;
+    assert(workshopAccess({}, 5) == 1);
+    workshopPreviewFree = false;
     assert(workshopAccess({}, 3) == 1 && workshopAccess(truck, 1) == 1);
     assert(workshopAccess(secondTruck, 0) == 1);
     assert(!workshopAccess(secondTruck, 1));
@@ -2170,6 +3169,178 @@ int main() {
         auto loc = point(sheet, preview.lowered.rear + fromRear, side - .0625f, .735f);
         carAt = {loc.x, loc.y, loc.z - .8f};
     };
+    driver = truck;
+    onSurface = true;
+    velocity = 2;
+    driveOntoBed(2.5f);
+    runDeck(8);
+    auto reverseUnder = [&](float along, float side = 0.f) {
+        truckPos.y -= .2f;
+        driveOntoBed(along, side);
+        runDeck(2);
+    };
+    reverseUnder(2.5f);
+    assert(!preview.lowered.scoop.car.valid());
+    reverseUnder(-1.f, 1.f);
+    assert(!preview.lowered.scoop.car.valid());
+    scoopPassengers = 1;
+    cargoDriver = true;
+    transport::mission::testAssignment = truck;
+    wheelProbe = true;
+    auto approachAxle = [&](float y, float gap, bool reverse) {
+        driveOntoBed(y);
+        auto body = point(car);
+        for (int j=0;j<4;++j) {
+            float sign = ((j<2) != reverse) ? 1.f : -1.f;
+            hubs[j] = {body.x+(j%2 ? .72f : -.72f),body.y+sign*1.25f,.34f};
+            if (sign>0 && gap>=0) {
+                auto loc = GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS(sheet,hubs[j]);
+                hubs[j].z += (.045f+.34f-gap-loc.z)/cosf(rot.x);
+            }
+        }
+    };
+    for (bool reverse : {false,true}) {
+        carYaw = reverse ? 3.14159265f : 0;
+        carV = {.12f,.02f,0};
+        spin = {0,.03f,.04f};
+        lifts = 0;
+        approachAxle(-2.f,-1,reverse);
+        reverseUnder(-2.f);
+        auto &candidate = preview.lowered.scoop;
+        assert(candidate.supportOnly && candidate.car == car && candidate.wheels.measured);
+        assert(lifts == 0 && !attaches);
+        // Isolate vertical assistance from seated NPC steering.
+        cargoDriver = false;
+        approachAxle(-1.1f,.055f,reverse);
+        runDeck(1); // first tyre contact, before the next 100 ms latch scan
+        assert(lifts == 1 && candidate.wheels.lifted && !attaches);
+        assert(carV.x == .12f && carV.y == .02f && carV.z > 0 && carV.z < .4f);
+        assert(spin.y == .03f && spin.z == .04f && spin.x > 0);
+        assert(fabsf(carV.z-spin.x*1.25f)<.001f); // trailing axle stays on the ground
+        approachAxle(-1.1f,0.f,reverse);
+        runDeck(1);
+        assert(lifts == 1);
+        approachAxle(-1.1f,.055f,reverse);
+        velocity = 4.f;
+        runDeck(1);
+        assert(lifts == 1);
+        cargoDriver = true;
+        const int before = steerFrames;
+        if (reverse) {
+            runDeck(1); // rear wheels only
+            assert(steerFrames==before);
+        } else {
+            const auto saved = hubs[1];
+            hubs[1] = point(sheet,preview.lowered.rear-.1f,.65f,.38f);
+            runDeck(1);
+            assert(steerFrames==before);
+            hubs[1] = saved;
+            playerInCargo = true;
+            runDeck(1);
+            assert(steerFrames==before);
+            playerInCargo = false;
+            spin = {.1f,.2f,.5f};
+            carV = {.25f,.3f,.15f};
+            runDeck(1);
+            assert(steerFrames==before+1 && spin.z==0 && spin.x==.1f && spin.y==.2f);
+            assert(fabsf(carV.x)<.01f && carV.y==.3f && carV.z==.15f && !attaches);
+            truckTurn = .12f;
+            runDeck(1);
+            assert(steerFrames==before+2 && spin.z==truckTurn);
+            truckTurn = 0;
+            playerInCargo = true;
+            runDeck(1);
+            assert(steerFrames==before+2 && spin.z==.12f);
+            playerInCargo = false;
+            approachAxle(-2.f,-1,false);
+            runDeck(1);
+            assert(steerFrames==before+2 && !candidate.wheels.frontHeld);
+            puts("PASS NPC steering only with both front wheels, tail sweep, player takeover and exit");
+        }
+        velocity = 2;
+        wheelProbe = false;
+        for (int i=0;i<20;++i) reverseUnder(-1.f + i*.2f);
+        assert(!attaches && candidate.supportOnly);
+        reverseUnder(-1,1);
+        assert(!candidate.car.valid());
+        wheelProbe = true;
+    }
+    wheelProbe = false;
+    carYaw = 0;
+    transport::mission::testAssignment = {};
+    assert(!attaches && !preview.lowered.scoop.car.valid());
+    puts("PASS lip supports first axle on intervening frame, both orientations, no yaw/roll or VT auto-latch");
+    cargoDriver = false;
+    scoopPassengers = 0;
+    for (int i = 0; i < 11; ++i)
+        reverseUnder(-1.f + i * .2f);
+    assert(!attaches && preview.lowered.scoop.car == car);
+    onSurface = false;
+    for (int i = 11; i < 18; ++i)
+        reverseUnder(-1.f + i * .2f);
+    assert(!attaches);
+    onSurface = true;
+    velocity = 4;
+    runDeck(6);
+    assert(!attaches);
+    velocity = 2;
+    truckPos.y += .12f;
+    driveOntoBed(2.25f);
+    runDeck(2);
+    assert(!attaches && preview.lowered.scoop.car == car && !preview.lowered.scoop.dwell);
+    carYaw = .4f;
+    reverseUnder(2.4f,.85f);
+    assert(!attaches && preview.lowered.scoop.car == car);
+    carYaw = 0;
+    wheelProbe = true;
+    for (int i=0;i<4;++i)
+        hubs[i] = point(sheet,preview.lowered.rear+(i<2 ? 3.7f : 1.1f),-.0625f+(i%2 ? .7f : -.7f),.4f);
+    assert(scoopAxles(preview.lowered,sheet));
+    onSurface = false;
+    assert(!scoopAxles(preview.lowered,sheet));
+    onSurface = true;
+    hubs[2] = point(sheet,preview.lowered.rear-.05f,-.76f,.4f);
+    assert(!scoopAxles(preview.lowered,sheet));
+    wheelProbe = false;
+    puts("PASS four wheel centres and both axle hits required for body overhang fallback");
+    reverseUnder(2.6f);
+    assert(!attaches);
+    reverseUnder(2.8f);
+    runDeck(8);
+    assert(attaches == 1 && load.confirmed && connected(load) && !preview.closing);
+    puts("PASS reverse entry survives braking rebound and temporary yaw before verified lock");
+    attached = false;
+    runDeck(15);
+    reverseUnder(2.5f);
+    assert(!load.car.valid() && attaches == 1);
+    for (int seats : {1,2,3}) {
+        cargoDriver = (seats & 1) != 0;
+        scoopPassengers = (seats & 2) ? 2 : 0;
+        int before = attaches;
+        for (int i = 0; i < 19; ++i)
+            reverseUnder(-1.f + i * .2f);
+        runDeck(10);
+        assert(attaches == before + 1 && load.car == car && load.confirmed && connected(load));
+        assert(!preview.closing && cargoDriver == bool(seats & 1) && scoopPassengers == ((seats & 2) ? 2 : 0));
+        attached = false;
+        runDeck(15);
+        reverseUnder(2.5f);
+        assert(!load.car.valid() && attaches == before + 1);
+    }
+    refuse = true;
+    for (int i = 0; i < 19; ++i)
+        reverseUnder(-1.f + i * .2f);
+    runDeck(45);
+    assert(attaches == 5 && !load.car.valid() && !attached && !preview.closing);
+    refuse = cargoDriver = false;
+    scoopPassengers = 0;
+    driver = car;
+    onSurface = false;
+    velocity = 0;
+    truckPos = {};
+    attaches = 0;
+    runDeck(3);
+    puts("PASS reverse scoop empty, driver, passengers, both, mission guard, rear entry, support, release and refusal");
     driveOntoBed(-1);
     runDeck(5);
     assert(preview.lowered.approaching == car);
@@ -2222,6 +3393,15 @@ int main() {
     assert(load.confirmed && attached && attaches == 3 && !preview.closing);
     driver = {};
     carAt = {1.8f, deckControlY(), 0};
+    cargoDriver = true;
+    load.confirmed = false;
+    preview.toggle(truck, r, load);
+    assert(!preview.closing);
+    load.confirmed = true;
+    attached = false;
+    preview.toggle(truck, r, load);
+    assert(!preview.closing);
+    attached = true;
     preview.toggle(truck, r, load);
     assert(preview.closing && present && collision && connected(load));
     runDeck(32);
@@ -2232,6 +3412,8 @@ int main() {
     assert(canRollDeck(truck, r, load));
     load = {}; // reload with the game still holding its attachment
     assert(canRollDeck(truck, r, load));
+    cargoDriver = false;
+    puts("PASS occupied native car: outside lever, pending/lost link veto and attached reload");
     nativePins = true;
     for (const auto &spec : {standardBed, largeBed})
         for (float length : {3.5f, 4.63f, 6.01f}) {
@@ -2878,6 +4060,25 @@ int main() {
     original = true;
     preview.toggle(truck, r, load, true);
     assert(!preview.active());
+    {
+        const auto oldAt = carAt;
+        carAt = {1.22f,0,1.f};
+        assert(!onCarrier(truck,car));
+        recoverCabCargo(truck);
+        assert(!load.car.valid());
+        attached = true;
+        assert(!onCarrier(truck,car));
+        int before = attaches;
+        recoverCabCargo(truck);
+        recoverCabCargo(truck);
+        assert(connected(load) && load.confirmed && attaches==before);
+        assert(cabDock::releaseTarget(truck,&fixture)==car && canRollDeck(truck,r,load));
+        attached = false;
+        monitor(.25f,r,load);
+        assert(!load.car.valid() && !cabDock::releaseTarget(truck,&fixture).valid());
+        carAt = oldAt;
+        puts("PASS cab recovers only proven native link beyond origin bounds without reattaching");
+    }
     original = false;
     seatedProbeTest = true;
     preview.toggle(truck, r, load, true);
@@ -2943,6 +4144,57 @@ int main() {
         assert(!deckWidth::wide(truck));
     }
     puts("PASS native fitted wide deck, repeat preview, stock and fixed rollback");
+    // Low detail retains frame and plate in different slots but drops cargo_bed.
+    auto detail = [&](bool low) {
+        reducedBed = low;
+        if (low) {
+            short map[] = {1,0,-1,-1};
+            memcpy(poses + 48 + 96 * 2,map,sizeof map);
+            memcpy(poses + 48 * 3,&mbBase,48);
+        } else {
+            memcpy(poses + 48 + 96 * 4,slots,sizeof slots);
+            memcpy(poses + 48 * 6,&mbBase,48);
+            memcpy(poses + 48 * 7,&mbSlot,48);
+        }
+    };
+    auto checkLowDeck = [&](float at) {
+        auto selection = deckDraw::selectionFor(rigHeader,rigHeader);
+        assert(selection.count==2 && selection.used==1 && selection.progress==at);
+        deckDraw::Scratch scratch{};
+        assert(scratch.prepare(selection,ids,1));
+        Pose drawn{};
+        memcpy(&drawn,scratch.buffer+48*3,48);
+        assert(fabsf(2.75f*drawn.scale.x-3.80f)<.001f);
+        assert(!memcmp(poses+48*3,&mbBase,48));
+    };
+    {
+        const auto oldAt = carAt;
+        driver = {};
+        carAt = {40,40,0};
+        bedId = MBWideTransport;
+        transport::mission::testAssignment = truck;
+        deckWidth::followItem(truck);
+        assert(deckWidth::wide(truck));
+        detail(true);
+        deckWidth::maintain(100);
+        deckWidth::maintain(3100);
+        checkLowDeck(0);
+        missingRig = true;
+        deckWidth::maintain(3500);
+        deckWidth::maintain(7000);
+        assert(deckWidth::wide(truck) && !deckDraw::hasSelections.load());
+        missingRig = false;
+        detail(false);
+        deckWidth::maintain(7400);
+        assert(deckDraw::selectionFor(rigHeader,rigHeader).count==4 && deckWidth::wide(truck));
+        bedId = MBTransport;
+        deckWidth::maintain(7800);
+        assert(!deckWidth::wide(truck) && !deckDraw::hasSelections.load());
+        driver = truck;
+        carAt = oldAt;
+        transport::mission::testAssignment = {};
+        puts("PASS walking away with installed wide bed, reduced palette, missing rig over 2s, return and replacement");
+    }
     assert(deckWidth::fit(truck, true) && deckWidth::fit(truck, true));
     shopRoof = false;
     auto &priorView = deckWidth::parkedView;
@@ -2963,10 +4215,52 @@ int main() {
     velocity = 0;
     assert(deckWidth::resume(transfer,truck,201) && !deckWidth::resume(transfer,truck,202));
     puts("PASS deck reload: exact driver, model, rig, instance, parked, time, schema, duplicate guard");
+    {
+        wchar_t path[MAX_PATH] = LR"(C:\outside\plugins\.vise-hot\MuleRamp.111.40980.asi)";
+        int tried = 0;
+        auto loaded = [&](const wchar_t *candidate) {
+            ++tried;
+            return !wcscmp(candidate,LR"(C:\outside\plugins\.vise-hot\MuleRamp.109.40980.asi)");
+        };
+        assert(!deckReload::findPrevious(path,40981,loaded) && !tried);
+        assert(deckReload::findPrevious(path,40980,loaded) && tried==2);
+        wchar_t other[MAX_PATH] = LR"(C:\outside\plugins\.vise-hot\PartnerWait.110.40980.asi)";
+        assert(!deckReload::findPrevious(other,40980,loaded) && tried==2);
+        assert(transfer.fresh(10100) && !transfer.fresh(10101) && !transfer.fresh(99));
+        puts("PASS deck handoff skips unrelated VISE generations and rejects stale snapshots and other PIDs");
+    }
     assert(deckWidth::wide(truck) && !deckWidth::wide(secondTruck));
     deckDraw::palette(rigHeader, outPoses, 3, ids);
     assert(fabsf(outPoses[0].scale.x * 2.75f - 3.8f) < .001f);
     assert(outPoses[1].scale.x == 1.f && !memcmp(&mbBase, poses + 48*6, 48));
+    driver = {};
+    deckWidth::maintain(250);
+    assert(present && rightPresent && collision && rightCollision && transparent);
+    assert(deckWidth::probeAt == UINT64_MAX && fabsf(rightOrigin.x-origin.x-1.06f)<.001f);
+    assert(fabsf(origin.z+.045f-(.8f+mbBase.p.z+largeBed.slotZ-.012f))<.001f);
+    assert(!staleSupport(truck,sheet) && canRollDeck(truck,r,load));
+    onSurface = true;
+    assert(!canRollDeck(truck,r,load));
+    onSurface = false;
+    int pairSpawns = spawns;
+    deckWidth::maintain(270);
+    assert(spawns == pairSpawns);
+    velocity = 1.f;
+    deckWidth::maintain(290);
+    assert(!present && !rightPresent && !collision && !rightCollision);
+    velocity = 0;
+    failRight = true;
+    deckWidth::maintain(300);
+    assert(!present && !rightPresent && !collision);
+    failRight = false;
+    deckWidth::maintain(320);
+    assert(!present);
+    deckWidth::maintain(2900);
+    assert(present && rightPresent);
+    driver = truck;
+    deckWidth::maintain(2910);
+    assert(!present && !rightPresent);
+    puts("PASS parked wide bed: both edges, obstruction, repeat, movement and partial spawn rollback");
     failRight = true;
     preview.toggle(truck, r, load, true);
     runDeck(2);
@@ -2975,12 +4269,47 @@ int main() {
     missRight = true;
     preview.toggle(truck, r, load, true);
     deckWidth::maintain(1000);
+    runDeck(15);
+    detail(true);
+    runDeck(1);
+    checkLowDeck(preview.progress);
+    assert(preview.progress>0 && preview.progress<1);
+    auto frozen = preview.progress;
+    missingRig = true;
+    runDeck(54);
+    assert(preview.active() && preview.progress==frozen && present && rightPresent);
+    missingRig = false;
+    detail(false);
     runDeck(75);
     assert(preview.active() && preview.support.verified && !preview.rightSupport.verified);
     assert(!deckWidth::fit(truck, false));
     missRight = false;
-    runDeck(10);
+    onSurface = true;
+    for (int i=0; i<80 && !preview.rightSupport.verified; ++i) runDeck(1);
     assert(preview.rightSupport.verified && rightPresent && rightCollision);
+    onSurface = false;
+    driver = {};
+    detail(true);
+    runDeck(65);
+    checkLowDeck(1);
+    assert(preview.lowered.truck==truck && preview.lowered.mode==Ready && present && rightPresent);
+    detail(false);
+    runDeck(4);
+    assert(preview.progress==1 && preview.active() && !preview.closing && preview.initial.count==4);
+    driver = truck;
+    puts("PASS moving and lowered bed preserve progress and both supports across reduced, missing and full rig");
+    auto compressed = mbBase;
+    compressed.p.z += .015f;
+    memcpy(poses+48*6,&compressed,48);
+    preview.recheck = 0;
+    assert(preview.publish());
+    compressed.p.x += .015f;
+    memcpy(poses+48*6,&compressed,48);
+    preview.recheck = 0;
+    assert(!preview.publish());
+    memcpy(poses+48*6,&mbBase,48);
+    assert(preview.publish());
+    puts("PASS wide deck bumper occlusion, 15 mm suspension travel, competing lateral pose refusal");
     assert(fabsf(rightOrigin.x - origin.x - 1.06f) < .001f);
     assert(fabsf(rightOrigin.z - origin.z) < .001f);
     assert(fabsf(preview.lowered.supportX + .53f) < .001f);
@@ -3041,12 +4370,20 @@ int main() {
     puts("PASS B3000 100 links + 22 wheels frozen only in private palette, remapped slots and duplicate rejection");
     driver = truck;
     onSurface = true;
+    cargoDriver = true;
+    load.mount.releasing = true;
+    preview.toggle(truck, r, load, true);
+    assert(!preview.closing && !canRollDeck(truck,r,load));
+    load.mount.releasing = false;
     preview.toggle(truck, r, load, true);
     assert(preview.closing);
     onSurface = false;
     runDeck(75);
     assert(!preview.active() && rigid && !present && !rightPresent);
     preview.toggle(truck, r, load, true);
+    assert(preview.active());
+    cargoDriver = false;
+    puts("PASS occupied rigid cargo: cab can stow and lower, releasing still vetoed");
     runDeck(75);
     driver = car;
     trackControl();
@@ -3363,52 +4700,148 @@ int main() {
     puts("PASS independent carrier state, render selections, motion and native slots");
 
     namespace warning = deckWarning;
-    assert(!warning::needsWarning(rigHeader));
+    assert(!warning::active && !warning::find(rigHeader));
     assert(warning::steelInMotion(Extend) && warning::steelInMotion(Retract));
     assert(warning::steelInMotion(Lower) && warning::steelInMotion(Raise));
     assert(!warning::steelInMotion(Idle) && !warning::steelInMotion(Checking));
     assert(!warning::steelInMotion(Ready) && !warning::steelInMotion(Down));
-    warning::setSteelMotion(rigHeader, true);
-    assert(warning::needsWarning(rigHeader) && !warning::needsWarning(altHeader));
-    warning::setSteelMotion(altHeader, true);
-    warning::setSteelMotion(rigHeader, false);
-    assert(!warning::needsWarning(rigHeader) && warning::needsWarning(altHeader));
-    warning::setSteelMotion(altHeader, false);
-    assert(!warning::hasMovingSteel.load() && !warning::needsWarning(altHeader));
-    static int plays{}, levels{}, stops{};
-    static bool shifting{};
-    unsigned char engine[warning::reverseState + 1]{};
-    warning::originalUpdate = [](unsigned char *audio) {
-        auto &active = audio[warning::reverseState];
-        if (shifting)
-            active = 1;
-        else if (active == 1) {
-            ++stops;
-            active = 0;
+    {
+        using namespace deckWarning;
+        static int starts, stops, releases;
+        static bool reversing, available;
+        static uint64_t received;
+        static float gain;
+        resolveVehicle = [](const void *owner) { return static_cast<const unsigned char *>(owner); };
+        resolveVoice = [](const void *h) {
+            auto voice = static_cast<const unsigned char *>(h);
+            return *voice ? voice : nullptr;
+        };
+        originalUpdate = [](unsigned char *c) {
+            if (reversing) c[0x68] = 1;
+            else if (c[0x68]) { ++stops; c[0x68] = 0; }
+        };
+        initParams = [](unsigned char *p) -> void * {
+            assert(!(uintptr_t(p) & 15));
+            p[0x390] = 0xff;
+            p[0x396] = 0x90;
+            p[0x37a] = 42;
+            return p;
+        };
+        releaseParams = [](unsigned char *p) { assert(*p == 42); ++releases; };
+        play = [](unsigned char *c, uint64_t cue, unsigned char *h, unsigned char *params, bool track) {
+            assert(track && c + 0x68 == h && !*h);
+            assert(!params[0x390] && params[0x396] == 0x92);
+            ++starts;
+            memcpy(&gain, params + 0x14c, 4);
+            received = cue;
+            *h = available;
+            return available;
+        };
+        struct Fixture {
+            unsigned char component[0x70]{}, config[0x18]{}, profile[0x14]{};
+            Fixture(const unsigned char *owner, uint64_t sound) {
+                auto a = config, b = profile;
+                memcpy(component + 0x40, &owner, 8);
+                memcpy(component + 0x48, &a, 8);
+                memcpy(config + 0x10, &b, 8);
+                memcpy(profile + 12, &sound, 8);
+            }
+        } mb(rigHeader, 0x1234000029400d8aull), other(altHeader, 0x3996ae37);
+        settings::warningVolume = 100;
+        auto opening = begin(rigHeader);
+        update(other.component);
+        assert(!starts && !opening->matched);
+        update(mb.component);
+        assert(opening->matched && !opening->bound && starts == 1 && releases == 1);
+        available = true;
+        for (int i = 0; i < 60; ++i) update(mb.component);
+        assert(opening->bound && received == 0x1234000029400d8aull && !gain && starts == 2);
+        auto second = begin(altHeader);
+        update(other.component);
+        assert(second->bound && received == 0x3996ae37 && starts == 3);
+        end(opening);
+        update(mb.component);
+        assert(stops == 1 && other.component[0x68]);
+        auto closing = begin(rigHeader);
+        update(mb.component);
+        assert(closing->bound && received == 0x1234000029400d8aull && !gain && starts == 4);
+        reversing = true;
+        end(closing);
+        update(mb.component);
+        assert(stops == 1 && mb.component[0x68]);
+        reversing = false;
+        update(mb.component);
+        settings::warningVolume = 50;
+        auto steelAlert = begin(rigHeader);
+        update(mb.component);
+        assert(starts == 5 && fabsf(gain + 6.0206f) < .001f);
+        settings::warningVolume = 0;
+        update(mb.component);
+        assert(stops == 3 && !mb.component[0x68]);
+        reversing = true;
+        update(mb.component);
+        assert(mb.component[0x68] && starts == releases);
+        end(steelAlert);
+        end(second);
+        settings::warningVolume = 100;
+        assert(!warning::active && warning::requests.empty());
+        // Parked truck on 1.0.2.1: a configured ReverseWarning with zero
+        // owners does not receive an update until requested. Simulate the
+        // game's deferred teardown and drive both directions from silence.
+        static unsigned char controller[0x50], slot[32], policy[20], definition[20];
+        static int acquired, dropped, passes;
+        static bool allocated, absent;
+        static unsigned char *unit;
+        unit = mb.component;
+        unit[0x68] = 0;
+        reversing = false;
+        auto owner = rigHeader + 0;
+        auto rules = policy + 0, def = definition + 0;
+        memcpy(controller + 0x48, &owner, 8);
+        memcpy(slot + 8, &rules, 8);
+        memcpy(slot + 16, &def, 8);
+        definition[0] = 0x84;
+        lookup = [](unsigned char *c, uint32_t key) -> const unsigned char * {
+            assert(c == controller && key == 0xa91aa87d);
+            return absent ? nullptr : slot;
+        };
+        requestSlot = [](unsigned char *c, uint32_t key, bool on) {
+            assert(c == controller && key == 0xa91aa87d);
+            if (on) { assert(!slot[0x1d]); ++slot[0x1d]; ++acquired; }
+            else { assert(slot[0x1d] == 1); --slot[0x1d]; ++dropped; }
+        };
+        originalController = [](unsigned char *c) {
+            assert(c == controller);
+            ++passes;
+            allocated = slot[0x1d] != 0;
+            if (!allocated) unit[0x68] = 0;
+        };
+        for (int motion = 0; motion < 2; ++motion) {
+            auto parked = begin(rigHeader);
+            for (int f = 0; f < 90; ++f) {
+                prepare(controller);
+                assert(allocated && acquired == dropped && !slot[0x1d]);
+                update(unit);
+                assert(parked->bound && starts == 6 + motion);
+            }
+            end(parked);
+            prepare(controller);
+            assert(!allocated && !unit[0x68]);
         }
-    };
-    warning::play = [](unsigned char *, uint32_t cue) {
-        assert(cue == warning::reverseCue);
-        ++plays;
-    };
-    warning::setLevel = [](unsigned char *, uint32_t cue, float value) {
-        assert(cue == warning::reverseCue && value > 0 && value < 1);
-        ++levels;
-    };
-    for (int i = 0; i < 30; ++i)
-        warning::keepReversing(engine);
-    assert(plays == 1 && levels == 30 && stops == 0 && warning::requestedSound.load());
-    warning::originalUpdate(engine);
-    assert(stops == 1 && engine[warning::reverseState] == 0);
-    shifting = true;
-    warning::keepReversing(engine);
-    assert(plays == 1 && levels == 30 && engine[warning::reverseState] == 1);
-    warning::originalUpdate(engine);
-    assert(stops == 1 && engine[warning::reverseState] == 1);
-    shifting = false;
-    warning::originalUpdate(engine);
-    assert(stops == 2);
-    puts("PASS factory cue starts once, stops with movement and preserves real reversing");
+        auto waiting = begin(rigHeader);
+        absent = true;
+        prepare(controller);
+        absent = false;
+        settings::warningVolume = 0;
+        prepare(controller);
+        settings::warningVolume = 100;
+        slot[0x1d] = 1;
+        prepare(controller);
+        assert(allocated && slot[0x1d] == 1 && acquired == 180 && dropped == acquired && passes == 185);
+        end(waiting);
+        puts("PASS parked ReverseWarning first update, sustained playback, paired release and stock ownership");
+        puts("PASS vehicle ReverseWarning on extend/retract, delayed voice, two profiles, stock takeover, mute and cleanup");
+    }
 
     namespace tracker = cargoTracker;
     static uint32_t attachedToBenson = 51, attachedToMB = 52;

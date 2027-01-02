@@ -14,6 +14,13 @@ struct Live {
     bool write(Ptr address, const void *bytes, size_t size) const {
         return memWrite(reinterpret_cast<void *>(address), bytes, size);
     }
+    // A shared field notifier can be owned by ViceGarage. It is only used
+    // for the choice counter, never for creating or rebinding the list.
+    bool canNotify() const {
+        unsigned char bytes[11];
+        return read(base + 0x1517F10, bytes) &&
+               !memcmp(bytes, "\x56\x57\x53\x48\x83\xec\x30\x48\x89\xce\xe8", sizeof bytes);
+    }
     bool supported() const {
         if (!base || !game::supportedImage(game::image.coff_timestamp, game::image.image_size))
             return false;
@@ -21,8 +28,7 @@ struct Live {
             unsigned char bytes[8];
             return read(base + rva, bytes) && !memcmp(bytes, sig, sizeof bytes);
         };
-        return matches(0x1517F10, "\x56\x57\x53\x48\x83\xec\x30\x48") &&
-               matches(0x7CD470, "\x56\x57\x53\x48\x83\xec\x30\x48") &&
+        return matches(0x7CD470, "\x56\x57\x53\x48\x83\xec\x30\x48") &&
                matches(0x230E4C0, "\x41\x57\x41\x56\x56\x57\x55\x53");
     }
     Ptr source() {
@@ -47,13 +53,19 @@ struct Live {
 };
 
 // Only the gameplay script owns the mission. The pause VM consumes the most
-// recent offer id when it builds its own list, even while gameplay is paused.
-static std::atomic<int> offerId{};
+// recent complete set of offers when it builds its own list, even while gameplay is paused.
+static std::atomic<int> offerId{}, published[sizeof depotTitles / sizeof *depotTitles]{};
+static std::atomic<unsigned> sequence{};
+static void publish(const Offers &offers, int single = 0) {
+    ++sequence;
+    for (unsigned i = 0; i < std::size(published); ++i) published[i] = offers.ids[i];
+    offerId = single;
+    ++sequence;
+}
 static std::atomic_flag updating = ATOMIC_FLAG_INIT;
 static std::atomic<bool> seenReset{};
 static void onReset(Ptr fields, unsigned count, int focus) {
-    if (!mule::settings::vt())
-        return original(fields, count, focus);
+    const bool enabled = mule::settings::vt();
     Live vm;
     const Ptr items = fields - 8;
     if (!seenReset.exchange(true))
@@ -68,22 +80,27 @@ static void onReset(Ptr fields, unsigned count, int focus) {
     vm.heap = steelSpawn::collector(tls);
     vm.owner = vm.word(vm.ptr(vm.ptr(tls + 0x1478) + 8) + 0x348);
     vm.items = items;
-    const int wanted = offerId.load();
-    const auto result = refresh(vm, wanted, count, focus,
-        [&](unsigned rows, int selected) { original(fields, rows, selected); },
-        [&](Ptr field) { reinterpret_cast<void (*)(Ptr)>(vm.base + 0x1517F10)(field); });
+    Offers offers;
+    const unsigned start = sequence.load();
+    for (unsigned i = 0; i < std::size(published); ++i) offers.ids[i] = published[i].load();
+    if (!enabled) offers = {};
+    const int wanted = enabled ? offerId.load() : 0;
+    if ((start & 1) || sequence.load() != start) return original(fields, count, focus);
+    const auto result = board(vm, offers, wanted, count, focus,
+        [&](unsigned rows, int selected) { original(fields, rows, selected); });
     if (!result.status)
         return;
     const auto src = vm.source();
     const auto manager = vm.ptr(src + 0x10);
     const auto queue = vm.ptr(manager + 0x20);
     const auto map = vm.ptr(manager + 0x28);
-    char msg[320];
+    char msg[384];
     snprintf(msg, sizeof msg,
              "Transport: Activities %s owner=%u lookup=%u title=%08X requested=%u filled=%u total=%u "
-             "window=%u VT=%d slot=%u template=%08X manager=%08X queue=%08X/%u map=%08X/%u",
+             "window=%u VT=%d offers=%d,%d,%d,%d,%d slot=%u template=%08X manager=%08X queue=%08X/%u map=%08X/%u",
              result.status, vm.owner, unsigned(vm.stage), vm.word(src + 0x18), count, result.loaded,
-             result.total, vm.word(items + 0x114), wanted, result.slot, result.layout,
+             result.total, vm.word(items + 0x114), wanted, offers.ids[0], offers.ids[1], offers.ids[2],
+             offers.ids[3], offers.ids[4], result.slot, result.tailLayout,
              vm.kind(manager), vm.kind(queue), vm.word(queue + 24), vm.kind(map), vm.word(map + 24));
     logLine(msg);
 }
@@ -96,5 +113,7 @@ static void install() {
                     (void **)&original, signature, 16) > 0;
     logLine(enabled ? "Transport: Activities refresh hook ready." :
                       "Transport: Activities refresh unavailable, leaving stock lists alone.");
+    if (enabled && !vm.canNotify())
+        logLine("Transport: shared counter notifier changed, using native list reset only.");
 }
 } // namespace activityIndex

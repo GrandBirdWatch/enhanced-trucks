@@ -164,8 +164,7 @@ static void monitorTracks(float dt, Ramp &ramp, Cargo &load) {
         float drift = DeckContact::separation(m.offset, relative(load.truck, load.car));
         if (drift < .15f) {
             if (!load.confirmed)
-                logLine(load.model == Excavator ? "Tracks: rigid lock verified. Hold the B3000 unhook prompt."
-                                                 : "Tracks: rigid lock verified. Use D-pad right in the tracked vehicle to release.");
+                logLine("Tracks: rigid lock verified. Tap the vehicle unhook action to release.");
             load.confirmed = true;
             load.timeout = 1.5f;
             return;
@@ -195,37 +194,56 @@ static void monitorTracks(float dt, Ramp &ramp, Cargo &load) {
     load = {};
 }
 
-// Both displaying and consuming the unhook action require the same rigid
-// attachment. The caller supplies driven(), never a passenger's vehicle.
-static Entity trackReleaseTruck(Entity car) {
+// A jittery carrier can keep its existing glyph briefly, never permission
+// to detach. A changed seat, lost link or moving bed ends the interaction.
+struct TrackRelease {
+    Entity truck{};
+    const char *reason{};
+    bool transient{};
+    bool ready() const { return truck.valid() && !reason; }
+};
+static TrackRelease trackReleaseProbe(Entity car) {
     if (!car.valid() || !trackedModel(model(car)))
-        return {};
+        return {{},"seat"};
     Entity truck = cargoOwner(car);
     if (!truck.valid())
         truck = GET_ENTITY_ATTACHED_TO(car);
-    if (!truck.valid() || !IS_ENTITY_ATTACHED_TO_ENTITY(car, truck) ||
-        !carrier(truck) || !parked(truck) || !transporter(truck))
-        return {};
+    if (!truck.valid() || !IS_ENTITY_ATTACHED_TO_ENTITY(car, truck))
+        return {{},"detached"};
     const auto *state = findVehicle(truck);
     if (state && (state->deck.busy() || (state->steel.mode != Idle && state->steel.mode != Ready &&
                                          state->steel.mode != Down)))
-        return {};
+        return {{},"deck moving"};
     if (state && state->cargo.car.valid()) {
         const auto &load = state->cargo;
         if (load.car != car || !load.mount.active || !load.confirmed || load.mount.releasing)
-            return {};
+            return {{},"lock changed"};
     } else if (!onCarrier(truck, car) || nativeLink(truck, car)) {
         // After a reload only a direct attachment on the stowed bed belongs to us.
-        return {};
+        return {{},"unowned"};
     }
-    return truck;
+    if (!parked(truck))
+        return {truck,"carrier moving",fabsf(GET_ENTITY_SPEED(truck)) < .32f};
+    if (!carrier(truck) || !transporter(truck))
+        return {truck,"carrier parts",true};
+    return {truck};
 }
 
+// Both the cargo seat and the carrier Dock validate the exact pair first.
+static void requestTrackRelease(Cargo &load) {
+    load.mount.releasing = true;
+    load.timeout = 1.f;
+    load.wait = 0;
+    game::invoke<void>(vise::natives::ENTITY::DETACH_ENTITY, load.car, true, true);
+    if (!IS_ENTITY_ATTACHED_TO_ENTITY(load.car, load.truck))
+        restoreTrackPhysics(load);
+}
 static void trackControl() {
     const Entity car = driven();
-    const Entity truck = trackReleaseTruck(car);
-    if (!truck.valid())
+    const auto probe = trackReleaseProbe(car);
+    if (!probe.ready())
         return;
+    const Entity truck = probe.truck;
     auto &load = trackVehicle(truck).cargo;
     if (!load.car.valid()) {
         // A stowed attachment can survive a VISE reload. Track it through
@@ -233,127 +251,92 @@ static void trackControl() {
         load = {truck, car, model(car), 0, 0, 0, true, model(truck)};
         recoverTrackMount(load);
     }
-    load.mount.releasing = true;
-    load.timeout = 1.f;
-    load.wait = 0;
-    game::invoke<void>(vise::natives::ENTITY::DETACH_ENTITY, car, true, true);
-    if (!IS_ENTITY_ATTACHED_TO_ENTITY(car, truck))
-        restoreTrackPhysics(load);
+    requestTrackRelease(load);
     logLine("Tracks: release requested from driver's seat.");
 }
 
-// Digger's vehicle_input_mappings profile explicitly removes the car
-// handbrake binding. Use its remappable HUD action for a dedicated hold.
-// Do not also register the world action on D-pad right.
-struct DiggerRelease {
-    static constexpr Hash control = basket::handbrake, title = 0xA60AA1FAu;
-    basket::DriverHud::Row row{};
-    bool neutral{};
-    float retry{};
-    void clear() {
-        row.hide();
-        neutral = false;
-        retry = 0;
-    }
-    bool poll(bool down, float dt) {
-        namespace hud = vise::natives::HUD;
-        if (!row.id && (retry -= dt) > 0) return false;
-        int last = row.id;
-        if (!row.show(control,title,true)) {
-            clear();
-            retry = 1.f;
-            return false;
-        }
-        if (last != row.id) {
-            neutral = false;
-            logLine("Tracks: B3000 native handbrake hold registered.");
-        }
-        bool done = game::invoke<bool>(hud::_UI_PROMPT_HAS_HOLD_MODE_COMPLETED,row.id);
-        if (!neutral) {
-            neutral = !down && !done;
-            return false;
-        }
-        return done;
-    }
-};
-
-#ifndef MULE_TEST
-// 1.0.2.1 carrier update (0x874850) selects this verb for the driver
-// of the slot occupant. Its playeractions entry supplies INTERACT_VEH_UNHOOK,
-// the controller glyph and the input. No HUD control registration or pad mask.
+// Keep one native driver HUD row for this exact pair. A world interaction
+// on the attached moving vehicle can be repeatedly culled by the game.
 struct TrackUnhook {
-    static constexpr Hash verb = 0x17493a6fu;
-    static constexpr Hash control = 0x5d1bfa76u;
-    NativePrompt action{};
-    DiggerRelease digger{};
-    Entity car{};
+    static constexpr Hash control = 0x5d1bfa76u; // INPUT_VEH_TOGGLE_HOOK_ATTACH
+    static constexpr Hash title = 0xa60aa1fau;   // INTERACT_VEH_UNHOOK
+    static constexpr Hash quickAbilityTap = 0x3e6aacf1u;
+    basket::DriverHud::Row row{};
+    Entity car{}, truck{};
+    float retry{}, jitter{};
     bool armed{};
-
-    void clear() {
-        if (car.valid()) {
-            digger.clear();
-            action.hide();
-            car = {};
-            armed = false;
+    void clear(const char *reason = "cleanup") {
+        if (row.id) {
+            char msg[112]{};
+            snprintf(msg,sizeof msg,"Tracks: unhook HUD removed id=%d reason=%s.",row.id,reason);
+            logLine(msg);
+            row.hide();
         }
+        *this = {};
     }
-    void update(Entity driver, float dt) {
-        namespace player = vise::natives::PLAYER;
-        const Entity truck = trackReleaseTruck(driver);
-        if (!truck.valid() || DLC::GET_IS_LOADING_SCREEN_ACTIVE() || STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS() ||
-            CAM::IS_SCREEN_FADED_OUT() || MISC::GET_FRAME_TIME() <= 0.f)
-            return clear();
-        if (car != driver || action.truck != truck) {
-            clear();
-            car = driver;
-            action.truck = truck;
+    bool poll(Entity driver, TrackRelease sample, bool digger, float dt) {
+        namespace hud = vise::natives::HUD;
+        if (!sample.ready()) {
+            if (sample.transient && row.id && car==driver && truck==sample.truck &&
+                (jitter+=dt)<.20f) return false;
+            clear(sample.reason ? sample.reason : "no carrier");
+            return false;
         }
-
-        if (same(driver, Excavator)) {
-            if (game::invoke<bool>(vise::natives::PED::IS_PED_RUNNING_MOBILE_PHONE_TASK, PLAYER::PLAYER_PED_ID()))
-                return clear();
-            const bool down = PAD::IS_CONTROL_PRESSED(0,DiggerRelease::control);
-            if (digger.poll(down,dt) && driven() == driver && trackReleaseTruck(driver) == truck) {
-                logLine("Tracks: B3000 native hold completed.");
-                clear();
-                trackControl();
-            }
-            return;
+        jitter=0;
+        if (car!=driver || truck!=sample.truck) {
+            clear("new pair");
+            car=driver;
+            truck=sample.truck;
         }
-        bool completed = false;
-        if (action.valid()) {
-            if (!action.ready && game::invoke<bool>(player::_IS_INTERACTION_READY, action.id, false)) {
-                action.ready = true;
-                logLine("Tracks: carrier unhook interaction ready.");
-            }
-            completed = game::invoke<bool>(player::_GET_HAS_INTERACTION_BEEN_COMPLETED, action.id);
-        } else if ((action.retry -= dt) <= 0) {
-            // Zero offset targets the occupied vehicle itself. The second
-            // flag uses the same action manager path as the carrier.
-            const int id = game::invoke<int>(RegisterAction, verb, V{}, car, V{}, false, true, 0, false);
-            action.id = id > 0 ? id : 0;
-            action.ready = false;
-            action.retry = 1.f;
-            if (action.valid()) {
-                game::invoke<void>(GrantAction, id);
-                logLine("Tracks: requested carrier unhook on driver's vehicle.");
-            } else {
-                logLine("Tracks: carrier unhook interaction unavailable.");
-            }
+        if (row.id && !game::invoke<bool>(hud::_UI_PROMPT_IS_VALID,row.id)) {
+            // The game already deleted it. Do not delete or reuse a stale id.
+            row={};
+            armed=false;
+            retry=.5f;
+            logLine("Tracks: unhook HUD invalidated, retry pending.");
+            return false;
         }
-
-        // Read only the game's vehicle-unhook control. Ignore a held button
-        // across seat changes, focus changes and the initial lock.
-        const bool down = PAD::IS_CONTROL_PRESSED(0, control);
-        const bool pressed = PAD::IS_CONTROL_JUST_PRESSED(0, control);
+        if (!row.id && (retry-=dt)>0) return false;
+        const int old=row.id;
+        const bool enabled=row.show(control,title);
+        if (!old && row.id) {
+            char msg[144]{};
+            snprintf(msg,sizeof msg,"Tracks: unhook HUD registered id=%d reason=locked driver mode=tap digger=%d.",row.id,digger);
+            logLine(msg);
+        }
+        if (!enabled) {
+            // Keep a disabled but valid handle during a native HUD transition.
+            armed=false;
+            if (!row.id) {
+                retry=1.f;
+                logLine("Tracks: unhook HUD registration unavailable.");
+            }
+            return false;
+        }
+        const bool down = PAD::IS_CONTROL_PRESSED(0,control);
+        const bool tap = game::invoke<bool>(hud::_UI_PROMPT_IS_JUST_PRESSED,row.id) ||
+                         PAD::IS_CONTROL_JUST_PRESSED(0,control);
+        if (digger) PAD::DISABLE_CONTROL_ACTION(0,quickAbilityTap,true);
         if (!armed) {
-            armed = !down && !pressed && !completed;
-            return;
+            armed=!down && !tap;
+            return false;
         }
-        if (completed || pressed) {
-            clear();
-            trackControl();
-        }
+        if (!tap) return false;
+        clear("tap");
+        return true;
     }
-} trackUnhook;
+#ifndef MULE_TEST
+    void update(Entity driver,float dt) {
+        if (!driver.valid()) return clear("seat or menu");
+        if (!trackedModel(model(driver))) return clear("different vehicle");
+        if (DLC::GET_IS_LOADING_SCREEN_ACTIVE() || STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS() ||
+            CAM::IS_SCREEN_FADED_OUT() || CAM::IS_SCREEN_FADING_OUT() || MISC::GET_FRAME_TIME() <= 0.f ||
+            game::invoke<bool>(vise::natives::PED::IS_PED_RUNNING_MOBILE_PHONE_TASK, PLAYER::PLAYER_PED_ID()))
+            return clear("focus");
+        const auto sample=trackReleaseProbe(driver);
+        if (poll(driver,sample,same(driver,Excavator),dt) && driven()==driver &&
+            trackReleaseProbe(driver).truck==sample.truck)
+            trackControl(); // full current authorization, including parked()
+    }
 #endif
+} trackUnhook;

@@ -164,29 +164,30 @@ if ($legacyAudio) {
     $wave = Join-Path $plugins.FullName 'MuleRamp-assets\ramp-warning.wav'
     $waveDir = Split-Path -Parent $wave
 }
-function Install-TruckResources([switch]$Verify) {
-    if (!$legacyAudio) {
-        Install-TruckWarning $plugins.FullName $Game -Check:$Verify
-        return
-    }
-    if (!(Test-TruckWarning $wave)) { throw 'Integrated resource missing or modified. Existing plugin preserved.' }
-    if (!$Verify) { $null = [IO.Directory]::CreateDirectory($assets) }
-}
 $logPath = Join-Path $root 'vise.log'
 # A known integrated plugin may be replaced only once the other owner is present.
 # Never install SprayGate or replace its files from this package.
 function Assert-WorkshopOwner {
-    if (!$migrateWorkshop) { return }
+    # The last integrated freight build needs the migrated catalogue as well.
+    $freight = !$Uninstall -and $exists -and
+        (Get-TruckDigest $dest) -eq '2F0FD675C3B81F5AB9108EF6C8800AAA6D522F2CF69B7178295D2E4BBAEBCAE6'
+    if (!$migrateWorkshop -and !$freight) { return }
     $owner = Join-Path $plugins.FullName 'SprayGate.asi'
-    $verified = '23ACDDBF1BB07AC21632C8D12494AA6F90FF44E80E68B41DD1065080944D2ACB'
     if (Test-Path -LiteralPath $owner) { Assert-TruckPath $owner }
-    if (![IO.File]::Exists($owner) -or (Get-TruckDigest $owner) -ne $verified) {
-        throw 'Existing MuleRamp.asi preserved. The matching SprayGate 0.35.5 with Benson rear equipment is required for this upgrade.'
+    $verified = if ([IO.File]::Exists($owner)) { Get-TruckDigest $owner }
+    if ($verified -eq '0BD93C6A56DE19D2D12DF2017D2023249B78E0A886E66CFE88944BB0B0AB11B9') {
+        $ownerVersion = '0.36.1'
+    } elseif ($verified -eq 'B2BFF0F2994C9F058EE20F169BD6B834D6F12F53E44C2812C7F6D3FB58B9F5FE') {
+        $ownerVersion = '0.36.0'
+    } elseif (!$freight -and $verified -eq '23ACDDBF1BB07AC21632C8D12494AA6F90FF44E80E68B41DD1065080944D2ACB') {
+        $ownerVersion = '0.35.5'
+    } else {
+        throw 'Existing truck plugin preserved. Install the matching SprayGate 0.36.0 or 0.36.1 before migrating the integrated workshop.'
     }
     if ($liveInstall) {
         $pluginStem = 'SprayGate'
-        if ((Get-TruckShadow).Hash -ne $verified -or !(Get-TruckLog).Contains('SprayGate 0.35.5 ready:')) {
-            throw 'Existing MuleRamp.asi preserved. SprayGate is not active in this session.'
+        if ((Get-TruckShadow).Hash -ne $verified -or !(Get-TruckLog).Contains("SprayGate $ownerVersion ready:")) {
+            throw 'Existing truck plugin preserved. SprayGate is not active in this session.'
         }
     }
 }
@@ -203,7 +204,6 @@ Assert-TruckFiles
 $exists = Test-Path -LiteralPath $dest -PathType Leaf
 if ($Check) {
     if (!$exists -or (Get-TruckDigest $dest) -ne $expected) { throw 'Enhanced Trucks is missing or differs from this package.' }
-    Install-TruckResources -Verify
     Write-Host 'Installation files verified.'
     return
 }
@@ -224,7 +224,8 @@ $owned = Test-Path -LiteralPath $receipt -PathType Leaf
 if ($owned) {
     $record = Get-Content -LiteralPath $receipt -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($record.product -cne 'EnhancedTrucks/1' -or $record.plugin -notmatch '^[a-f0-9]{64}$' -or
-        $record.audio -notin $warningHashes -or $record.ownsAudio -isnot [bool]) { throw 'Unknown installation record preserved.' }
+        $record.ownsAudio -isnot [bool] -or
+        ($record.audio -notin $warningHashes -and ($record.audio -cne 'native' -or $record.ownsAudio))) { throw 'Unknown installation record preserved.' }
     $recordDigest = Get-TruckDigest $receipt
 }
 if ($exists) {
@@ -235,7 +236,6 @@ if ($exists) {
     }
     if ($liveInstall -and $before.Hash -ne $old) { throw 'Active plugin differs from the installed file. No changes made.' }
     if (!$Uninstall -and $old -eq $expected) {
-        Install-TruckResources -Verify
         if ($liveInstall -and !(Get-TruckLog).Contains("Enhanced Trucks $version ready.")) { throw 'Installation exists but registration is unconfirmed.' }
         Write-Host 'Enhanced Trucks is already installed.'
         return
@@ -244,7 +244,6 @@ if ($exists) {
     if ($before.Hash -and $before.Hash -ne $off) { throw 'A previous plugin is still active. Existing resources preserved.' }
     if ($Uninstall -and !$owned) { Write-Host 'Enhanced Trucks is already uninstalled.'; return }
 }
-if (!$Uninstall -and !$legacyAudio -and !$Game -and !$native) { $Game = Find-TruckGame }
 $id = [guid]::NewGuid().ToString('N')
 # Windows requires same-volume files for the final atomic replacement.
 $localSwap = [IO.Path]::GetPathRoot($Workspace) -eq [IO.Path]::GetPathRoot($dest)
@@ -254,9 +253,7 @@ $newReceipt = Join-Path $stageDir "Receipt-$id.tmp"
 $oldReceipt = Join-Path $stageDir "Receipt-$id.bak"
 if ($exists) { Assert-TruckBackups }
 $backup = if ($localSwap) { Join-Path $backups "$pluginStem.$id.bak" } else { "$dest.$id.bak" }
-$hadWave = Test-Path -LiteralPath $wave
 $hadAssets = Test-Path -LiteralPath $assets
-$hadWaveDir = Test-Path -LiteralPath $waveDir
 function Remove-TruckAssets($Record) {
     Assert-TruckFiles
     if ($Record.ownsAudio -and (Test-Path -LiteralPath $wave -PathType Leaf) -and
@@ -285,13 +282,15 @@ try {
         if ((Get-TruckDigest $stage) -ne $target) { throw 'Copy failed verification.' }
     }
     if (!$Uninstall) {
-        Install-TruckResources
+        Assert-TruckFiles
+        $null = [IO.Directory]::CreateDirectory($assets)
+        $previousAudio = if ($owned) { $record.audio } else { 'native' }
         $new = [ordered]@{
-            product='EnhancedTrucks/1'; plugin=$expected; audio=(Get-TruckDigest $wave)
+            product='EnhancedTrucks/1'; plugin=$expected; audio=$previousAudio
             legacyAudio=$legacyAudio
-            ownsAudio=(!$legacyAudio -and (!$hadWave -or ($owned -and $record.ownsAudio)))
+            ownsAudio=(!$legacyAudio -and $owned -and $record.ownsAudio)
             ownsAssets=(!$hadAssets -or ($owned -and $record.ownsAssets))
-            ownsWaveDir=(!$legacyAudio -and (!$hadWaveDir -or ($owned -and $record.ownsWaveDir)))
+            ownsWaveDir=(!$legacyAudio -and $owned -and $record.ownsWaveDir)
         }
         [IO.File]::WriteAllText($newReceipt,($new | ConvertTo-Json))
     }

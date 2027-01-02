@@ -89,8 +89,14 @@ struct DeckFit {
 };
 static Entity verifiedDeckObject(Entity truck);
 static bool carrierDeckFit(Entity h, uint64_t key, DeckFit &fit);
+namespace deckWidth { static bool ownsSurface(Entity truck, Entity sheet); }
+// A seated driver does not invalidate a verified attachment. Both the cab
+// and the outside lever must reject a pending, lost or releasing lock.
+static bool securedForSlide(Entity truck, const Cargo &load) {
+    return load.truck == truck && load.confirmed && !load.mount.releasing && connected(load);
+}
 static bool canRollDeck(Entity h, const Ramp &steel, const Cargo &load,
-                        Entity *existing = nullptr, bool cab = false, Entity staged = {}) {
+                        Entity *existing = nullptr, bool cab = false, Entity staged = {}, bool quiet = false) {
     if (steel.mode != Idle || !transporter(h))
         return false;
     Entity secured = staged, object = staged;
@@ -101,8 +107,7 @@ static bool canRollDeck(Entity h, const Ramp &steel, const Cargo &load,
         secured = object;
     }
     if (load.car.valid()) {
-        if (load.truck != h || !load.confirmed || !connected(load) ||
-            alive(VEHICLE::GET_DRIVER_OF_VEHICLE(load.car)))
+        if (!securedForSlide(h, load))
             return false;
         secured = load.car;
     }
@@ -122,6 +127,8 @@ static bool canRollDeck(Entity h, const Ramp &steel, const Cargo &load,
             auto hit = verticalHit(start, h, ignore, skip);
             if (!hit.entity.valid() && hit.z - start.z > 3.8f)
                 hit = verticalHit(start, h, ignore, skip, 3.5f);
+            if (deckWidth::ownsSurface(h, hit.entity))
+                hit.truck = true; // still subject to the deck height check
             return hit;
         };
         Hit a = sample(at, secured, !cab);
@@ -129,11 +136,12 @@ static bool canRollDeck(Entity h, const Ramp &steel, const Cargo &load,
         // transparent support without removing anything on approach.
         if (!secured.valid() && !a.truck && staleSupport(h, a.entity))
             a = verticalHit(at, h, a.entity);
-        if (!secured.valid() && !a.truck && onCarrier(h, a.entity) &&
-            (nativeLink(h, a.entity) || (trackedModel(model(a.entity)) && IS_ENTITY_ATTACHED_TO_ENTITY(a.entity, h))) &&
-            !alive(VEHICLE::GET_DRIVER_OF_VEHICLE(a.entity))) {
+        if (!secured.valid() && !a.truck && a.entity != h && alive(a.entity) &&
+            IS_ENTITY_A_VEHICLE(a.entity) &&
+            (nativeLink(h, a.entity) || (trackedModel(model(a.entity)) && onCarrier(h, a.entity) &&
+                                        IS_ENTITY_ATTACHED_TO_ENTITY(a.entity, h)))) {
             secured = a.entity;
-            a = verticalHit(point(h, y), h, secured);
+            a = sample(at, secured, false);
         }
         auto deckHit = [shared, &fit](Hit hit, V ref) {
             float z = hit.z - ref.z - fit.height;
@@ -148,10 +156,10 @@ static bool canRollDeck(Entity h, const Ramp &steel, const Cargo &load,
             V lane = point(h, y, x);
             clear = clear && deckHit(sample(lane, secured, false), lane);
         }
-        if (cab) {
+        if (cab && !quiet) {
             char line[160];
-            snprintf(line, sizeof line, "Carrier dock: y=%.2f centre=%.2f truck=%d model=%016llx lanesClear=%d",
-                     y, a.z - at.z, a.truck, (unsigned long long)(alive(a.entity) ? model(a.entity) : 0), clear);
+            snprintf(line, sizeof line, "Carrier dock: y=%.2f centre=%.2f truck=%d model=%016llx lanesClear=%d secured=%d",
+                     y, a.z - at.z, a.truck, (unsigned long long)(alive(a.entity) ? model(a.entity) : 0), clear, secured.valid());
             logLine(line);
         }
         if (!clear)
@@ -319,6 +327,18 @@ static float staticRoadAtTail(Entity truck, float rear) {
 #include "BensonWarning.inc"
 static void followDeck(Cargo &load, V pivot, float progress, float tilt, const DeckSpec &spec);
 static void recoverTrackMount(Cargo &load);
+static void recoverDeckLoad(Cargo &load, Entity truck, Entity car, float bed) {
+    if (!car.valid() || load.car.valid() || cargoOwner(car).valid()) return;
+    load = {truck, car, model(car), bed, 0, 0, true, model(truck)};
+    if (trackedModel(load.model) && IS_ENTITY_ATTACHED_TO_ENTITY(car, truck)) {
+        recoverTrackMount(load);
+    } else {
+#ifndef MULE_TEST
+        cargoTracker::trackLoad(load);
+#endif
+        logLine("Benson cargo: recovered native attachment without reattaching.");
+    }
+}
 struct ObjectCargo {
     Entity object{};
     uint64_t model{};
@@ -343,7 +363,8 @@ struct DeckPreview {
     DeckSurface support{}, rightSupport{};
     Ramp lowered{};
     float progress{}, recheck{};
-    bool closing{};
+    bool closing{}, waitingRig{};
+    float rigRetry{};
     CarrierPins pins{};
     bool active() const { return truck.valid(); }
     bool busy() const { return active() && (closing || progress < 1); }
@@ -384,10 +405,11 @@ struct DeckPreview {
                 return false;
             // Tolerate floating point noise from the animation update.
             auto d = a.rest.p;
-            // In the stowed view suspension motion is live. Only enforce the
-            // captured 5 mm tolerance while the slide owns the pose.
-            const float tolerance = spec.supportOffset && progress == 0 ? .35f : .005f;
-            if (!(fabsf(live.p.x - d.x) < tolerance && fabsf(live.p.y - d.y) < tolerance &&
+            // Wide MB2-10 suspension shifts the deck by more than 5 mm
+            // while reversing. Keep strict lateral and bone checks.
+            const float tolerance = !spec.supportOffset ? .005f : progress == 0 ? .35f : .025f;
+            const float lateral = progress > 0 ? .005f : tolerance;
+            if (!(fabsf(live.p.x - d.x) < lateral && fabsf(live.p.y - d.y) < tolerance &&
                   fabsf(live.p.z - d.z) < tolerance) ||
                 (!j && !upright(live, spec)))
                 return false;
@@ -399,7 +421,7 @@ struct DeckPreview {
             recheck = .35f;
         return true;
     }
-    bool capture(Entity h) {
+    bool capture(Entity h, const DeckSpec *known = nullptr) {
         if (!initial.bind(h) || initial.total > deckDraw::maxBones)
             return false;
         key = model(h);
@@ -408,8 +430,15 @@ struct DeckPreview {
         if (large && deckWidth::wide(h))
             deckWidth::widen(spec);
         Pose base{};
-        if (!originalCarrier(key) && !fittedDeckPose(initial, h, spec, base))
-            return false;
+        if (!originalCarrier(key) && !fittedDeckPose(initial, h, spec, base)) {
+            // Reduced palettes may omit cargo_bed. Only reuse an anchor
+            // previously verified on this instance, never on first fit.
+            if (!known || initial.count == initial.total ||
+                initial.slot(GET_ENTITY_BONE_INDEX_BY_NAME(h, spec.bone)) < 0 ||
+                initial.slot(GET_ENTITY_BONE_INDEX_BY_NAME(h, 0xa4f43033u)) >= 0)
+                return false;
+            spec = *known;
+        }
         contact.spec = spec;
         const char *names[] = {large ? "ctbct01l_cargobed" : "ctbc01m_cargobed",
                                "ctbc01m_cargobed_rotation",
@@ -430,7 +459,7 @@ struct DeckPreview {
                 char msg[144];
                 snprintf(msg, sizeof msg, "Benson preview: bones=%d mapped=%d frame=%d deck=%d slot=%d",
                          initial.total, initial.count, frame, b, i);
-                logLine(msg);
+                if (!known) logLine(msg);
                 if (i < 0 || i == frame)
                     return false;
             }
@@ -449,18 +478,62 @@ struct DeckPreview {
                 snprintf(msg, sizeof msg,
                          "Benson preview: pose=(%.3f %.3f %.3f) q=(%.3f %.3f %.3f %.3f)", p.p.x, p.p.y,
                          p.p.z, p.q.x, p.q.y, p.q.z, p.q._w);
-                logLine(msg);
+                if (!known) logLine(msg);
                 if (!upright(p, spec))
                     return false;
             }
             float norm = p.q.x * p.q.x + p.q.y * p.q.y + p.q.z * p.q.z + p.q._w * p.q._w;
             float center = originalCarrier(key) ? -2.7f : spec.originY + 2.f;
             if (!(fabsf(norm - 1) < .015f && fabsf(p.p.x) < 1.55f && fabsf(p.p.y - center) < 3.4f &&
-                  fabsf(p.p.z) < 1.6f))
+                  fabsf(p.p.z) < 1.6f)) {
+                if (!used) return false;
                 continue;
+            }
             parts[used++] = {b, i, p};
         }
         return used > 0;
+    }
+    // Only the palette bindings belong to the LOD. Keep the physical pivot,
+    // slide, tyre sheets, pins and latch state on the original vehicle.
+    bool rebindRig() {
+        DeckPreview fresh{};
+        if (!same(truck,key) || !transporter(truck) || !fresh.capture(truck,&spec) ||
+            fresh.initial.vehicle != initial.vehicle || fresh.key != key ||
+            fresh.parts[0].bone != GET_ENTITY_BONE_INDEX_BY_NAME(truck,spec.bone) ||
+            !(fabsf(fresh.parts[0].rest.scale.x - 1.f) < .02f)) return false;
+        const auto a = parts[0].rest.p;
+        const auto &b = fresh.parts[0].rest.p;
+        if (!(fabsf(a.x-b.x)<.005f && fabsf(a.y-b.y)<.10f && fabsf(a.z-b.z)<.10f)) return false;
+        const int before = initial.count;
+        const bool layout = before != fresh.initial.count || initial.total != fresh.initial.total ||
+                            parts[0].slot != fresh.parts[0].slot;
+        initial = fresh.initial;
+        used = fresh.used;
+        for (int i=0;i<used;++i) parts[i] = fresh.parts[i];
+        if (progress > 0) parts[0].rest.p = a;
+        recheck = 0;
+        char line[128];
+        snprintf(line,sizeof line,"Benson LOD: rebound %d->%d slot=%d wide=%d progress=%.2f closing=%d",
+                 before,initial.count,parts[0].slot,spec.supportOffset!=0,progress,closing);
+        if (layout || waitingRig) logLine(line);
+        return true;
+    }
+    bool readyRig(float dt) {
+        if (waitingRig && (rigRetry -= dt) > 0) return false;
+        PoseView live{};
+        if (live.bind(truck) && live.vehicle == initial.vehicle &&
+            ((!waitingRig && live.total == initial.total && live.count == initial.count &&
+              live.slot(parts[0].bone) == parts[0].slot) || rebindRig())) {
+            waitingRig = false;
+            return true;
+        }
+        if (!waitingRig) {
+            deckDraw::forget(initial.vehicle,initial.rig);
+            logLine("Benson LOD: waiting for the same deck, slide paused.");
+        }
+        waitingRig = true;
+        rigRetry = .25f;
+        return false;
     }
     void stop(Cargo &load) {
         if (active() && load.mount.active && load.confirmed && !load.mount.releasing && connected(load))
@@ -479,20 +552,23 @@ struct DeckPreview {
         }
         *this = {};
     }
-    void toggle(Entity h, const Ramp &steel, Cargo &load, bool cab = false) {
-        if (busy())
+    void toggle(Entity h, const Ramp &steel, Cargo &load, bool cab = false, bool fromNpc = false) {
+        if (busy() || waitingRig)
             return;
         if (cab) {
-            if (driven() != h || !carrier(h) || !parked(h) || steel.mode != Idle ||
+            const bool allowed = fromNpc ? !active() && npcRelease::busy(h) && securedForSlide(h,load)
+                                         : driven() == h;
+            if (!allowed || !carrier(h) || !parked(h) || steel.mode != Idle ||
                 !transporter(h) || (active() && truck != h))
                 return;
         } else if (station(h) != Station::Deck)
             return;
         if (active()) {
             if (h == truck) {
-                if (load.car.valid() && (load.truck != truck || !load.confirmed || !connected(load) ||
-                                         alive(VEHICLE::GET_DRIVER_OF_VEHICLE(load.car)))) {
-                    logLine("Benson: waiting for native cargo confirmation.");
+                if (load.car.valid() && !securedForSlide(truck, load)) {
+                    logLine(load.mount.releasing ? "Benson: cargo releasing." :
+                            load.confirmed ? "Benson: cargo connection lost or carrier changed." :
+                                             "Benson: waiting for native cargo confirmation.");
                     return;
                 }
                 if (support.occupied(truck, load.car) || rightSupport.occupied(truck, load.car)) {
@@ -500,6 +576,8 @@ struct DeckPreview {
                     return;
                 }
                 closing = true;
+                if (load.car.valid() && alive(VEHICLE::GET_DRIVER_OF_VEHICLE(load.car)))
+                    logLine("Benson: verified stow with occupied cargo.");
                 logLine(load.car.valid() ? "Benson preview: manual stow with native cargo."
                                          : "Benson preview: manual stow requested.");
             }
@@ -517,6 +595,8 @@ struct DeckPreview {
             logLine("Benson preview: no verified live deck pose. Steel unchanged.");
             return;
         }
+        if (deckWidth::wide(h))
+            deckWidth::removeSurfaces();
         truck = h;
         if (key == MB210)
             logLine("MB2-10: large sliding bed and frame captured.");
@@ -526,17 +606,7 @@ struct DeckPreview {
                      name(key), carrierPart(key), parts[0].rest.p.y, parts[0].rest.p.z);
             logLine(line);
         }
-        if (existing.valid() && !load.car.valid()) {
-            load = {h, existing, model(existing), parts[0].rest.p.z + spec.slotZ, 0, 0, true, key};
-            if (trackedModel(load.model) && IS_ENTITY_ATTACHED_TO_ENTITY(existing, h)) {
-                recoverTrackMount(load);
-            } else {
-#ifndef MULE_TEST
-                cargoTracker::trackLoad(load);
-#endif
-                logLine("Benson cargo: recovered native attachment without reattaching.");
-            }
-        }
+        recoverDeckLoad(load,h,existing,parts[0].rest.p.z + spec.slotZ);
         deckDraw::seen = deckDraw::drawn = deckDraw::panels = deckDraw::rejected = 0;
         deckDraw::vehicles = deckDraw::packets = deckDraw::full = deckDraw::copies = 0;
         logLine(load.car.valid() ? "Benson preview: loaded rollback requested."
@@ -548,6 +618,7 @@ struct DeckPreview {
         if (!same(truck, key))
             return stop(load);
         monitor(dt, lowered, load, true);
+        if (!readyRig(dt)) return;
         recheck -= dt;
         float old = progress;
         progress = fminf(1.f, fmaxf(0.f, progress + (closing ? -dt : dt) / 3.2f));
@@ -566,8 +637,16 @@ struct DeckPreview {
             return stop(load);
         }
         if (!publish()) {
-            logLine("Benson preview: live skeleton or pose no longer matches.");
-            return stop(load);
+            // The game can switch palettes during the support spawn wait.
+            if (!same(truck,key)) return stop(load);
+            if (!readyRig(0)) {
+                progress = old;
+                return;
+            }
+            if (!publish()) {
+                logLine("Benson preview: live skeleton or pose no longer matches.");
+                return stop(load);
+            }
         }
         if (auto *object = deckObject(truck))
             object->updatePose(truck, parts[0].rest.p, progress, contact.tilt, spec);
@@ -582,8 +661,11 @@ struct DeckPreview {
             }
             lowered.rear = DeckSurface::toeY;
             lowered.supportX = -side;
-            if (!side || (support.verified && rightSupport.verified))
-                latch(dt, lowered, load, support.sheet);
+            const bool verified = support.verified && (!side || rightSupport.verified);
+            if (!side || verified)
+                latch(dt, lowered, load, support.sheet, verified);
+            else
+                lowered.scoop = {};
         }
         if (load.mount.active) {
             if (load.confirmed && !load.mount.releasing)
@@ -602,19 +684,38 @@ struct VehicleState {
     Cargo cargo{};
     ObjectCargo objectCargo{};
 #ifndef MULE_TEST
-    const unsigned char *warningVehicle{};
-    void syncSteelWarning() {
-        if (!deckWarning::steelInMotion(steel.mode))
-            return stopSteelWarning();
-        if (!warningVehicle && deckWarning::resolveHandle) {
-            alignas(16) Entity handle = entity;
-            warningVehicle = deckWarning::resolveHandle(&handle);
-            deckWarning::setSteelMotion(warningVehicle, true);
-        }
+    deckWarning::Ticket warning{};
+    bool reported{};
+    void stopWarning() {
+        if (warning && !warning->bound)
+            logLine(warning->matched ? "Enhanced Trucks ReverseWarning: no voice bound." :
+                    warning->controllerSeen ? "Enhanced Trucks ReverseWarning: no matching component update." :
+                                             "Enhanced Trucks ReverseWarning: no matching controller update.");
+        deckWarning::end(warning);
+        reported = false;
     }
-    void stopSteelWarning() {
-        deckWarning::setSteelMotion(warningVehicle, false);
-        warningVehicle = nullptr;
+    void syncWarning(bool audible) {
+        using namespace deckWarning;
+        const bool sliding = deck.busy() && !deck.waitingRig;
+        const bool moving = sliding || steelInMotion(steel.mode);
+        const unsigned char *vehicle = nullptr;
+        if (audible && moving && factoryReady) {
+            if (sliding) vehicle = deck.initial.vehicle;
+            else if (resolveHandle) {
+                alignas(16) Entity handle = entity;
+                vehicle = resolveHandle(&handle);
+            }
+        }
+        if (warning && warning->vehicle != vehicle) stopWarning();
+        if (!vehicle) return;
+        if (!warning) warning = begin(vehicle);
+        if (!reported && warning->bound) {
+            char line[160];
+            snprintf(line, sizeof line, "Enhanced Trucks ReverseWarning: truck=%llx/%llx ramp=%s voice bound after %llu ms.",
+                     entity.a, entity.b, sliding ? (deck.closing ? "retract" : "extend") : "steel", warning->delay.load());
+            logLine(line);
+            reported = true;
+        }
     }
 #endif
 };
@@ -624,6 +725,8 @@ static std::list<VehicleState> vehicleStates;
 // VISE unloads the old script before shutdown. Its native cleanup cannot
 // remove the invisible tyre support if the bed was extended during reload.
 static bool staleSupport(Entity truck, Entity sheet) {
+    if (deckWidth::ownsSurface(truck, sheet))
+        return false;
     if (!same(sheet, Steel) || game::invoke<int>(vise::natives::ENTITY::GET_ENTITY_ALPHA, sheet) != 0)
         return false;
     for (const auto &state : vehicleStates)
@@ -671,6 +774,23 @@ static VehicleState &trackVehicle(Entity h) {
     vehicleStates.push_back({h, model(h)});
     return vehicleStates.back();
 }
+// A replacement plugin starts with an empty registry. Rebuild it before
+// the cab menu opens, even if the loaded vehicle has an off-centre origin.
+static void recoverCabCargo(Entity h) {
+    auto *v = findVehicle(h);
+    if (!parked(h) || workshopTruck == h || !transporter(h) ||
+        (v && (v->cargo.car.valid() || v->objectCargo.object.valid() ||
+               v->deck.active() || v->steel.mode != Idle))) return;
+    Entity car{};
+    if (!canRollDeck(h, Ramp{}, Cargo{}, &car, true, {}, true) || !car.valid() || cargoOwner(car).valid()) return;
+    const auto &spec = largeCarrier(model(h)) ? largeBed : standardBed;
+    PoseView view{};
+    Pose base{};
+    if (!view.bind(h)) return;
+    const int slot = view.slot(GET_ENTITY_BONE_INDEX_BY_NAME(h,spec.bone));
+    if (slot < 0 || !PoseView::read(view.modelPose(slot),base) || !isfinite(base.p.z)) return;
+    recoverDeckLoad(trackVehicle(h).cargo,h,car,base.p.z+spec.slotZ);
+}
 static const Cargo *cargoFor(Entity h) {
     auto *state = findVehicle(h);
     return state ? &state->cargo : nullptr;
@@ -696,6 +816,8 @@ static void steelCommand(float dt, Command cmd, Entity target = {}) {
         target = steelTarget(aboard, onFoot);
     if (!target.valid() || slideActive(target))
         return;
+    if (cmd != Inspect && !steelAvailable(target))
+        return;
     if (hasDeckObject(target) && cmd != Inspect)
         return logLine("Cargo: unload the object before deploying the external steel ramp.");
     if (!findVehicle(target) && cmd != Toggle && cmd != ForcePlate && cmd != Inspect && cmd != Lever)
@@ -704,13 +826,10 @@ static void steelCommand(float dt, Command cmd, Entity target = {}) {
         return;
     auto &state = trackVehicle(target);
     frame(state.steel, state.cargo, dt, cmd, target, aboard, onFoot);
-#ifndef MULE_TEST
-    state.syncSteelWarning();
-#endif
 }
 static void eraseVehicle(VehicleState &state) {
 #ifndef MULE_TEST
-    state.stopSteelWarning();
+    state.stopWarning();
 #endif
     state.deck.stop(state.cargo);
     restoreTrackPhysics(state.cargo);

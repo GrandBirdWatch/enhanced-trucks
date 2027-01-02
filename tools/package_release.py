@@ -22,13 +22,20 @@ COMMON = {
     "docs/brand/install-zh.svg", "docs/brand/controls-zh.svg", "docs/brand/uninstall-zh.svg",
 }
 SOURCE = COMMON | {
+    "docs/Freight-animations.csv", "docs/Freight-animations.zh-CN.md",
+    "src/NpcPayment.inc", "src/NpcPrompt.inc", "src/NpcRelease.inc",
+    "tests/npc-payment.inc", "tests/npc-prompt.inc", "tests/npc-release.inc",
+    "src/ReelCargo.inc", "src/FreightStraps.inc",
     "installer/Deactivate.cpp", "installer/Uninstall.bat",
     "docs/DEVELOPMENT.md", "docs/GAMEPLAY.zh-CN.md", "tools/d7700_basket.py",
     ".gitattributes", ".gitignore", ".github/workflows/checks.yml", ".github/ISSUE_TEMPLATE/bug.yml",
     "Setup.ps1", "build.ps1", "Release.ps1", "requirements.txt", "installer/Install.bat",
     "docs/INSTALL.txt", "tools/Zig.ps1", "tools/Sdk.ps1", "tools/package_release.py", "tools/slot_ids.py",
-    "tests/installer.ps1", "tests/offline.cpp", "tests/transport-switch.cpp", "tests/vise.cpp",
-    "tests/test_catalog.py",
+    "tests/installer.ps1", "tests/offline.cpp", "tests/transport-switch.cpp", "tests/transport-phone.cpp", "tests/vise.cpp",
+    "tests/test_catalog.py", "tests/test_deck_persistence.py",
+    "docs/Deck-width.zh-CN.md", "docs/Deck-persistence.zh-CN.md",
+    "src/ExcavatorTracks.inc",
+    "src/DeckReload.h",
     "common/Bindings.h", "common/GameLanguage.h", "common/GameText.h",
     "common/GameTextCatalog.inc", "common/Native.h", "common/Runtime.h",
     "common/Vehicle.h", "common/World.h",
@@ -36,14 +43,14 @@ SOURCE = COMMON | {
     "src/BensonDraw.inc", "src/BensonLever.inc", "src/BensonMotion.inc",
     "src/BensonPins.inc", "src/BensonStraps.inc", "src/BensonSurface.inc",
     "src/BensonWarning.inc", "src/RampAudio.inc", "src/CargoTracker.inc", "src/CarrierAccess.h",
-    "src/ObjectCargo.inc", "src/ForkliftCargo.inc", "src/DebugMenu.inc", "src/EnhancedTrucks.cpp",
+    "src/ObjectCargo.inc", "src/ForkliftCargo.inc", "src/DebugMenu.inc", "src/DeckWidth.inc", "src/EnhancedTrucks.cpp",
     "src/MuleSettings.h", "src/RampText.inc", "src/SlotIds.inc",
     "src/SteelSpawn.h", "src/TrackedCargo.inc",
     "transport/BuckMe.cpp", "transport/BuckMe.h", "transport/TransportDialogue.h",
-    "transport/TransportDispatcher.inc", "transport/TransportForecourt.inc", "transport/TransportIcon.h",
+    "transport/TransportDelivery.inc", "transport/TransportSurvey.inc", "transport/TransportDispatcher.inc", "transport/TransportForecourt.inc", "transport/TransportIcon.h",
     "transport/TransportIndex.inc", "transport/TransportIndexVM.inc", "transport/TransportMarker.inc",
     "transport/TransportMission.cpp", "transport/TransportMission.h", "transport/TransportOrder.h",
-    "transport/TransportSite.h",
+    "transport/TransportSite.h", "transport/TransportPhone.inc", "transport/TransportAvatar.inc", "transport/TransportPhoneExit.inc", "transport/TransportVoice.inc", "transport/TransportCallAudio.inc",
 }
 
 
@@ -58,6 +65,12 @@ def verify_plugin(data: bytes, version: str) -> None:
         raise ValueError("Expected a DLL")
     if f"Enhanced Trucks {version} ready".encode() not in data:
         raise ValueError("Plugin version does not match VERSION")
+    for required in (b"et_vt_cleanup_v1", b"et_vt_survey_v1", b"Transport: survey toggle and point filter registered.", b"Transport: debug reset action registered.",
+                     b"Transport: debug reset requested.", b"et_deck_handoff_v1", b"et_wide_surfaces_v1"):
+        if required not in data:
+            raise ValueError(f"Missing hot-switch or reset component {required!r}")
+    if any(item in data for item in (b"vise:vehicle_shop", b"DeckShop:", b"WheelShop:", b"DeckTab:")):
+        raise ValueError("SprayGate owns truck modification inventory")
     if b"gbw_benson_workshop_v1" not in data or b"BensonTow: native" in data:
         raise ValueError("Workshop ownership differs from the SprayGate contract")
     if b"MB2-10: stand on foot" in data or b"MB2-10: fitting carrier" in data:
@@ -171,9 +184,8 @@ def build(zig, sdk, draft=False):
                        cwd=work, check=True)
         binary = (work / "build/EnhancedTrucks.asi").read_bytes()
         verify_plugin(binary, version)
-        warning = r"plugins\EnhancedTrucks-assets\warning-v1\ramp-warning.wav"
-        if warning.encode("utf-16le") not in binary or warning[8:].encode() not in files["installer/Warning.ps1"]:
-            raise ValueError("The plugin and installer must use the same warning path")
+        if b"ReverseWarning hook=" not in binary or "ramp-warning.wav".encode("utf-16le") in binary:
+            raise ValueError("Expected vehicle ReverseWarning without local WAV playback")
         payload = {name: files[name] for name in COMMON - {"CHANGELOG.md"}}
         for action in ("Install", "Uninstall"):
             button = f"{action}.bat"

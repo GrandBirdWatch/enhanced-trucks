@@ -1,0 +1,87 @@
+﻿原生货运菜单,适配车型,部件编号,主模型,研究判断,局部轴及最小至最大值,网格非零权重记录（含子骨，基础/中/高）,关联节点举例,玩法方向
+滑动载车板,Biff / Rubble / MB2-10,0x09C65B81,truckbeds_cartransport_01_lrg,已有插件驱动,ctbct01l_frame X 0..15°；ctbct01l_cargobed Y -4..0m,ctbct01l_frame 1977/19643/34737；ctbct01l_cargobed 1051/11039/17798,carrier_rope_attach_lf_1；carrier_rope_attach_lr_1；carrier_rope_attach_rf_1；carrier_rope_attach_rr_1；body_storage；cargo_bed,车辆运输
+固定平板 01,Biff / Rubble / MB2-10,0x1C20A854,truckbeds_flatbed_01_lrg,未检出作业关节行程,—,—,body_storage；cargo_bed,托盘绑扎
+固定平板 02,Biff / Rubble / MB2-10,0x2FE84FE3,truckbeds_flatbed_02_lrg,未检出作业关节行程,—,—,body_storage；cargo_bed,托盘绑扎
+固定平板 03,Biff / Rubble / MB2-10,0xF8D5E1BF,truckbeds_flatbed_03_lrg,未检出作业关节行程,—,—,body_storage；cargo_bed,托盘绑扎
+固定平板 04,Biff / Rubble / MB2-10,0x0AE085D4,truckbeds_flatbed_04_lrg,未检出作业关节行程,—,—,body_storage；cargo_bed,托盘绑扎
+固定平板 05,Biff / Rubble / MB2-10,0xCC24085C,truckbeds_flatbed_05_lrg,未检出作业关节行程,—,—,body_storage；cargo_bed,托盘绑扎
+固定平板 06,Biff / Rubble / MB2-10,0xDE8FAD33,truckbeds_flatbed_06_lrg,未检出作业关节行程,—,—,body_storage；cargo_bed,托盘绑扎
+滑动载车板,D7700 / Benson / Mule / Yankee,0xE5AD64B7,truckbeds_cartransport_01,已有插件驱动,ctbc01m_cargobed_rotation X 0..15°；ctbc01m_cargobed Y -4..0m,ctbc01m_cargobed_rotation 0/0/0；ctbc01m_cargobed 940/9818/16324,carrier_rope_attach_lf_1；carrier_rope_attach_lr_1；carrier_rope_attach_rf_1；carrier_rope_attach_rr_1；body_storage；cargo_bed,车辆运输
+固定平板 01,Guardian TX2 / D7700 / Benson / Iota / Mule / Yankee,0x3AC0D668,truckbeds_flatbed_01,未检出作业关节行程,—,—,body_storage；cargo_bed,托盘绑扎
+固定平板 02,Guardian TX2 / D7700 / Benson / Iota / Mule / Yankee,0x553A8B5B,truckbeds_flatbed_02,未检出作业关节行程,—,—,body_storage；cargo_bed,托盘绑扎
+固定平板 03,Guardian TX2 / D7700 / Benson / Iota / Mule / Yankee,0x61F0A4C7,truckbeds_flatbed_03,未检出作业关节行程,—,—,body_storage；cargo_bed,托盘绑扎
+固定平板 04,Guardian TX2 / D7700 / Benson / Iota / Mule / Yankee,0x6FBD4060,truckbeds_flatbed_04,未检出作业关节行程,—,—,body_storage；cargo_bed,托盘绑扎
+固定平板 05,Guardian TX2 / D7700 / Benson / Iota / Mule / Yankee,0x8E1C7D1E,truckbeds_flatbed_05,未检出作业关节行程,—,—,body_storage；cargo_bed,托盘绑扎
+固定平板 06,Guardian TX2 / D7700 / Benson / Iota / Mule / Yankee,0x9C44196D,truckbeds_flatbed_06,未检出作业关节行程,—,—,body_storage；cargo_bed,托盘绑扎
+固定平板 07,Guardian TX2 / D7700 / Benson / Iota / Mule / Yankee,0xAD05BAF0,truckbeds_flatbed_07,未检出作业关节行程,—,—,body_storage001；cargo_bed,托盘绑扎
+园林货斗,Guardian TX2 / D7700 / Iota / Mule / Yankee,0xA79AC7F1,truckbeds_landscape_01,关节驱动候选,boot X -110..0°,boot 836/4516/8060,body_storage；boot_lock；cargo_bed,园林机具装卸
+罐式车厢 01,Guardian TX2 / D7700,0x72358C93,truckbeds_tanker_01,未检出作业关节行程,—,—,—,液体运输
+罐式车厢 02,Guardian TX2 / D7700,0xDFF7E816,truckbeds_tanker_02,未检出作业关节行程,—,—,—,液体运输
+罐式车厢 03,Guardian TX2 / D7700,0xC5BB33D5,truckbeds_tanker_03,未检出作业关节行程,—,—,—,液体运输
+厢式货厢 01,Guardian TX2 / D7700 / Benson / Iota / Mule,0x68A0F7A2,truckbeds_box_01,后门需适配 r2 骨名,door_dside_r2 Z -170..0°；door_pside_r2 Z 0..170°,door_dside_r2 98/1287/1915；door_pside_r2 91/1445/1939,body_storage；boot_lock；cargo_volume；refrigerator_attach_hi；refrigerator_attach_lo；refrigerator_attach_mid,分站配送
+厢式货厢 02,Guardian TX2 / D7700 / Benson / Iota / Mule,0x39EF9A40,truckbeds_box_02,后门需适配 r2 骨名,door_dside_m Z -135..0°；door_dside_r2 Z -170..0°；door_pside_r2 Z 0..170°,door_dside_m 176/1630/2073；door_dside_r2 162/1681/2159；door_pside_r2 161/1576/2069,body_storage；boot_lock；cargo_volume；refrigerator_attach_hi；refrigerator_attach_lo；refrigerator_attach_mid,分站配送
+厢式货厢 03,Guardian TX2 / D7700 / Benson / Iota / Mule,0x4C3E3EDD,truckbeds_box_03,后门需适配 r2 骨名,door_dside_r2 Z -170..0°；door_pside_r2 Z 0..170°,door_dside_r2 217/1413/2240；door_pside_r2 221/1579/2425,body_storage；boot_lock；cargo_volume,分站配送
+皮卡货斗,Guardian TX2 / D7700,0x734FE861,truckbeds_pickup_01,尾板轨道同名，需校正姿态与行程,boot X -90..0°,boot 202/1432/3056,body_storage；boot_lock；cargo_bed,小件搬运
+清障拖架,Guardian TX2 / D7700 / Yankee,0x1F527E9A,truckbeds_tow_01,原生拖臂接口待测,tow_arm X -25..20°,tow_arm 1226/9650/15416,tow_mount_a；tow_mount_b,拖车救援
+自卸车斗 01,Guardian TX2 / D7700 / Iota / Yankee,0xF0E95B6D,truckbeds_tipper_01,关节驱动候选,door_dside_r2 Z -120..0°；door_pside_r2 Z 0..120°；tailgate X 0..180°；dumpbody X 0..55°,door_dside_r2 77/426/571；door_pside_r2 236/773/1186；tailgate 186/1073/1969；dumpbody 2955/14397/21793,body_storage；boot_lock；cargo_bed,工地卸料
+自卸车斗 02,Guardian TX2 / D7700 / Iota / Yankee,0x02F2FF80,truckbeds_tipper_02,关节驱动候选,boot X -55..0°；dumpbody X 0..55°,boot 205/1559/2186；dumpbody 1332/6165/8583,body_storage；boot_lock；cargo_bed,工地卸料
+自卸车斗 03,Guardian TX2 / D7700 / Iota / Yankee,0x8C631262,truckbeds_tipper_03,关节驱动候选,boot X -55..0°；dumpbody X 0..55°,boot 349/1512/2023；dumpbody 1524/10052/15105,body_storage；boot_lock；cargo_bed,工地卸料
+自卸车斗 04,Guardian TX2 / D7700 / Iota / Yankee,0x9E79B68F,truckbeds_tipper_04,关节驱动候选,boot X -55..0°；dumpbody X 0..55°,boot 285/1621/2400；dumpbody 2004/9338/13624,body_storage；boot_lock；cargo_bed,工地卸料
+自卸车斗 05,Guardian TX2 / D7700 / Iota / Yankee,0x5C97B324,truckbeds_tipper_05,关节驱动候选,boot X -55..0°；dumpbody X 0..55°,boot 216/2384/4224；dumpbody 1142/11342/18238,body_storage；boot_lock；cargo_bed,工地卸料
+垃圾压缩厢 01,Guardian TX2 / D7700 / Iota / Yankee,0x4DB30A2E,truckbeds_garbage_01,抓桶举升、压缩,compactor_mesh X 0..120°；container_grabber X -25..0°；container_slide X -30..0°；container_lifter X -105..0°；compactor_slide Y 0..0.75m,compactor_mesh 82/903/1180；container_grabber 50/1379/2086；container_slide 180/3163/5227；container_lifter 244/4192/6990；compactor_slide 118/2876/4079,cargo_volume,垃圾收运
+垃圾压缩厢 02,Guardian TX2 / D7700 / Iota / Yankee,0x3C87E7D4,truckbeds_garbage_02,压缩、推料,compaction_plate X 0..130°；tailgate X -65..0°；dischargeplate Y -2.35..0m；compaction_cover Y -0.45..0m,compaction_plate 24/742/896；tailgate 818/16382/24136；dischargeplate 16/591/584；compaction_cover 56/2788/3842,cargo_bed,垃圾收运
+工程车厢 01,Guardian TX2 / D7700,0x1658E23A,truckbeds_utility_01,未检出作业关节行程,—,—,cargo_bed,道路维修
+工程车厢 02,Guardian TX2 / D7700,0x0B85CC94,truckbeds_utility_02,未检出作业关节行程,—,—,body_storage；cargo_bed；crane_attach,道路维修
+工程车厢 03,Guardian TX2 / D7700,0xB9C3A911,truckbeds_utility_03,未检出作业关节行程,—,—,cargo_bed；crane_attach,道路维修
+工程车厢 04,Guardian TX2 / D7700,0xB11797B9,truckbeds_utility_04,未检出作业关节行程,—,—,crane_attach,道路维修
+工程车厢 05,Guardian TX2 / D7700,0xDF61744C,truckbeds_utility_05,关节驱动候选,boot X 0..160°,boot 132/492/1090,body_storage；boot_lock；cargo_bed；crane_attach,道路维修
+工程车厢 06,Guardian TX2 / D7700,0xD48C5EA2,truckbeds_utility_06,关节驱动候选,door_dside_r2 Z -120..0°；door_pside_r2 Z 0..120°,door_dside_r2 87/887/1173；door_pside_r2 95/1397/1436,body_storage；boot_lock；cargo_volume,道路维修
+工程车厢 07,Guardian TX2 / D7700,0x7FA834C7,truckbeds_utility_07,关节驱动候选,boot X 0..160°,boot 132/478/1090,body_storage；boot_lock；cargo_bed；crane_attach,道路维修
+工程车厢 08,Guardian TX2 / D7700,0x705E9634,truckbeds_utility_08,关节驱动候选,door_dside_r2 Z -120..0°；door_pside_r2 Z 0..120°,door_dside_r2 78/548/834；door_pside_r2 82/655/1129,body_storage；boot_lock；cargo_volume,道路维修
+园林货斗,Biff / Rubble / MB2-10,0xD546A57A,truckbeds_landscape_01_lrg,关节驱动候选,boot X -110..0°,boot 836/4524/7382,body_storage；boot_lock；cargo_bed,园林机具装卸
+混凝土搅拌罐,Biff / Rubble / MB2-10,0x37A45766,truckbeds_mixer_01_lrg,有滚筒蒙皮，转速驱动待查,—,mixingdrum 522/5727/6694,—,限时供料
+罐式车厢 01,Biff / Rubble / MB2-10,0x6A7B2FCA,truckbeds_tanker_01_lrg,未检出作业关节行程,—,—,—,液体运输
+罐式车厢 02,Biff / Rubble / MB2-10,0xB8AD4C2D,truckbeds_tanker_02_lrg,未检出作业关节行程,—,—,—,液体运输
+自卸车斗 01,Biff / Rubble,0x7444543D,truckbeds_tipper_01_lrg,只见门限位，斗体有蒙皮,door_dside_r Z -120..0°；door_pside_r Z 0..120°；tailgate X 0..160°,door_dside_r 70/400/501；door_pside_r 229/924/1102；tailgate 186/1779/1802；dumpbody 2555/15770/20067,body_storage；boot_lock；cargo_bed,工地卸料
+自卸车斗 02,Biff / Rubble,0x826EF092,truckbeds_tipper_02_lrg,只见门限位，斗体有蒙皮,boot X -55..0°,boot 216/1398/1917；dumpbody 1423/5722/7888,body_storage；boot_lock；cargo_bed,工地卸料
+自卸车斗 03,Biff / Rubble,0x121F0FF4,truckbeds_tipper_03_lrg,只见门限位，斗体有蒙皮,boot X -55..0°,boot 343/1667/2090；dumpbody 1568/12226/15890,body_storage；boot_lock；cargo_bed,工地卸料
+自卸车斗 04,Biff / Rubble,0x1F54AA5F,truckbeds_tipper_04_lrg,只见门限位，斗体有蒙皮,boot X -55..0°,boot 325/2320/2928；dumpbody 1594/14244/19631,body_storage；boot_lock；cargo_bed,工地卸料
+自卸车斗 05,Biff / Rubble,0x58EB9D90,truckbeds_tipper_05_lrg,只见门限位，斗体有蒙皮,boot X -55..0°,boot 198/2396/3378；dumpbody 1160/11962/17862,body_storage；boot_lock；cargo_bed,工地卸料
+厢式货厢 01,Biff / Rubble / MB2-10,0x44051AB3,truckbeds_box_01_lrg,后门需适配 r2 骨名,door_dside_r2 Z -170..0°；door_pside_r2 Z 0..170°,door_dside_r2 101/1404/1903；door_pside_r2 86/1431/1938,body_storage；boot_lock；cargo_volume；refrigerator_attach_hi；refrigerator_attach_lo；refrigerator_attach_mid,分站配送
+厢式货厢 02,Biff / Rubble / MB2-10,0x9162B571,truckbeds_box_02_lrg,后门需适配 r2 骨名,door_dside_m Z -135..0°；door_dside_r2 Z -170..0°；door_pside_r2 Z 0..170°,door_dside_m 140/1553/2036；door_dside_r2 188/1791/2381；door_pside_r2 183/1822/2332,body_storage；boot_lock；cargo_volume；refrigerator_attach_hi；refrigerator_attach_lo；refrigerator_attach_mid,分站配送
+厢式货厢 03,Biff / Rubble / MB2-10,0x6015D2D4,truckbeds_box_03_lrg,后门需适配 r2 骨名,door_dside_r2 Z -170..0°；door_pside_r2 Z 0..170°,door_dside_r2 210/1518/2303；door_pside_r2 224/1843/2492,body_storage；boot_lock；cargo_volume,分站配送
+牵引鞍座,Biff / Rubble / MB2-10,0xF380D6ED,truckbeds_fifthwheel_01_lrg,牵引连接点，底盘支持待测,—,—,attach_female,甩挂运输
+垃圾压缩厢 01,Biff / Rubble,0xB045571B,truckbeds_garbage_01_lrg,抓桶举升、压缩,compactor_mesh X 0..120°；container_grabber X -40..0°；container_slide X -25..0°；container_lifter X -105..0°；compactor_slide Y 0..1m,compactor_mesh 74/1022/1179；container_grabber 50/1339/2038；container_slide 180/3529/5334；container_lifter 244/5055/7396；compactor_slide 110/3282/4081,cargo_volume,垃圾收运
+垃圾压缩厢 02,Biff / Rubble,0x9EDDB44C,truckbeds_garbage_02_lrg,压缩、推料,plate X -25..90°；compactor X -45..0°；carriage Y -0.8..0m；pushplate Y -3.725..0m,plate 84/838/1019；compactor 1160/13678/17239；carriage 166/2465/2888；pushplate 31/607/659,cargo_bed,垃圾收运
+工程车厢 01,Rubble,0x745DD4EF,truckbeds_utility_01_lrg,未检出作业关节行程,—,—,body_storage；cargo_bed；crane_attach,道路维修
+工程车厢 02,Rubble,0x2D29C684,truckbeds_utility_02_lrg,关节驱动候选,boot X 0..165°,boot 129/662/1178,body_storage；boot_lock；cargo_bed；crane_attach,道路维修
+工程车厢 03,Rubble,0x5AFFA233,truckbeds_utility_03_lrg,关节驱动候选,boot X 0..165°,boot 116/677/1184,body_storage；boot_lock；cargo_bed；crane_attach,道路维修
+园林货斗,Benson,0xCD7864FA,truckbeds_landscape_01_med,关节驱动候选,boot X -110..0°,boot 836/4542/7675,body_storage；boot_lock；cargo_bed,园林机具装卸
+罐式车厢 01,Benson,0x7F7C1558,truckbeds_tanker_01_med,未检出作业关节行程,—,—,—,液体运输
+罐式车厢 02,Benson,0x176FC539,truckbeds_tanker_02_med,未检出作业关节行程,—,—,—,液体运输
+罐式车厢 03,Benson,0x05F9224C,truckbeds_tanker_03_med,未检出作业关节行程,—,—,—,液体运输
+清障拖架,Benson,0xB2D32587,truckbeds_tow_01_med,原生拖臂接口待测,tow_arm X -25..20°,tow_arm 1162/10096/15664,tow_mount_a；tow_mount_b,拖车救援
+自卸车斗 01,Benson,0xFD01667A,truckbeds_tipper_01_med,关节驱动候选,door_dside_r2 Z -120..0°；door_pside_r2 Z 0..120°；tailgate X 0..180°；dumpbody X 0..55°,door_dside_r2 70/350/434；door_pside_r2 229/724/1102；tailgate 186/981/1960；dumpbody 2656/14531/22774,body_storage；boot_lock；cargo_bed,工地卸料
+自卸车斗 02,Benson,0x26B1B9DA,truckbeds_tipper_02_med,关节驱动候选,boot X -55..0°；dumpbody X 0..55°,boot 218/1318/2126；dumpbody 1292/5193/8422,body_storage；boot_lock；cargo_bed,工地卸料
+自卸车斗 03,Benson,0xDB3422E0,truckbeds_tipper_03_med,关节驱动候选,boot X -55..0°；dumpbody X 0..55°,boot 344/1025/1988；dumpbody 1611/9836/15570,body_storage；boot_lock；cargo_bed,工地卸料
+自卸车斗 04,Benson,0xCD1586A3,truckbeds_tipper_04_med,关节驱动候选,boot X -55..0°；dumpbody X 0..55°,boot 288/1210/2152；dumpbody 2132/8648/14563,body_storage；boot_lock；cargo_bed,工地卸料
+自卸车斗 05,Benson,0xBFB96BE7,truckbeds_tipper_05_med,关节驱动候选,boot X -55..0°；dumpbody X 0..55°,boot 213/2171/4328；dumpbody 1017/11223/18824,body_storage；boot_lock；cargo_bed,工地卸料
+工程车厢 01,Benson,0x09849BBD,truckbeds_utility_01_med,未检出作业关节行程,—,—,body_storage；cargo_bed；crane_attach,道路维修
+工程车厢 02,Benson,0x1B363F20,truckbeds_utility_02_med,未检出作业关节行程,—,—,cargo_bed；crane_attach,道路维修
+工程车厢 03,Benson,0x251952E6,truckbeds_utility_03_med,未检出作业关节行程,—,—,cargo_bed；crane_attach,道路维修
+工程车厢 04,Benson,0x36B3F61B,truckbeds_utility_04_med,关节驱动候选,boot X 0..165°,boot 128/518/1101,body_storage；boot_lock；cargo_bed；crane_attach,道路维修
+工程车厢 05,Benson,0x3FA80803,truckbeds_utility_05_med,关节驱动候选,door_dside_r2 Z -120..0°；door_pside_r2 Z 0..120°,door_dside_r2 87/324/1173；door_pside_r2 95/476/1436,body_storage；boot_lock；cargo_volume,道路维修
+工程车厢 06,Benson,0x526DAD8E,truckbeds_utility_06_med,关节驱动候选,boot X 0..180°,boot 130/575/1160,body_storage；boot_lock；cargo_bed；crane_attach,道路维修
+工程车厢 07,Benson,0x63534F59,truckbeds_utility_07_med,关节驱动候选,door_dside_r2 Z -120..0°；door_pside_r2 Z 0..120°,door_dside_r2 78/562/862；door_pside_r2 82/721/1169,body_storage；boot_lock；cargo_volume,道路维修
+垃圾压缩厢 01,Benson,0x00D5BF6B,truckbeds_garbage_01_med,抓桶举升、压缩,compactor_mesh X 0..120°；container_grabber X -25..0°；container_slide X -30..0°；container_lifter X -105..0°；compactor_slide Y 0..0.75m,compactor_mesh 82/844/1100；container_grabber 50/1025/1780；container_slide 180/2880/5006；container_lifter 244/3928/6740；compactor_slide 118/3107/3993,cargo_volume,垃圾收运
+垃圾压缩厢 02,Benson,0xEECC1B58,truckbeds_garbage_02_med,压缩、推料,compaction_plate X 0..130°；tailgate X -65..0°；dischargeplate Y -2.575..0m；compaction_cover Y -0.45..0m,compaction_plate 32/676/855；tailgate 824/17115/24129；dischargeplate 16/590/584；compaction_cover 64/3155/3771,cargo_bed,垃圾收运
+垃圾压缩厢,MB2-10,0x9CD8658F,truckbeds_garbage_02_lrg_alt,压缩、推料,plate X -25..90°；compactor X -45..0°；carriage Y -0.8..0m；pushplate Y -3.65..0m,plate 89/721/957；compactor 1193/12542/15800；carriage 171/2384/2712；pushplate 31/629/664,cargo_bed,垃圾收运
+工程车厢 01,MB2-10,0x57840A9C,truckbeds_utility_01_lrg_alt,未检出作业关节行程,—,—,body_storage；cargo_bed；crane_attach,道路维修
+工程车厢 02,MB2-10,0x894BEE2B,truckbeds_utility_02_lrg_alt,关节驱动候选,boot X 0..165°,boot 130/578/1106,body_storage；boot_lock；cargo_bed；crane_attach,道路维修
+工程车厢 03,MB2-10,0xBB2151D5,truckbeds_utility_03_lrg_alt,关节驱动候选,boot X 0..165°,boot 112/605/1161,body_storage；boot_lock；cargo_bed；crane_attach,道路维修
+自卸车斗 01,MB2-10,0xAB581DDB,truckbeds_tipper_01_lrg_alt,只见门限位，斗体有蒙皮,door_dside_r2 Z -120..0°；door_pside_r2 Z 0..120°；tailgate X 0..160°,door_dside_r2 70/334/424；door_pside_r2 229/824/1111；tailgate 186/1177/1936；dumpbody 1379/13169/18658,body_storage；boot_lock；cargo_bed,工地卸料
+自卸车斗 02,MB2-10,0xD65573D9,truckbeds_tipper_02_lrg_alt,只见门限位，斗体有蒙皮,boot X -55..0°,boot 211/1350/2646；dumpbody 1421/6174/10043,body_storage；boot_lock；cargo_bed,工地卸料
+自卸车斗 03,MB2-10,0x7085A83B,truckbeds_tipper_03_lrg_alt,只见门限位，斗体有蒙皮,boot X -55..0°,boot 341/1232/1984；dumpbody 1562/10271/15192,body_storage；boot_lock；cargo_bed,工地卸料
+自卸车斗 04,MB2-10,0x7EC6C4BD,truckbeds_tipper_04_lrg_alt,只见门限位，斗体有蒙皮,boot X -55..0°,boot 318/1973/2821；dumpbody 1930/16737/21003,body_storage；boot_lock；cargo_bed,工地卸料
+自卸车斗 05,MB2-10,0x8CF86120,truckbeds_tipper_05_lrg_alt,只见门限位，斗体有蒙皮,boot X -55..0°,boot 184/1893/2274；dumpbody 1318/9516/16198,body_storage；boot_lock；cargo_bed,工地卸料
+广告牌,Mule,0x61538069,truckbeds_billboard_01,未检出作业关节行程,—,—,—,巡游广告

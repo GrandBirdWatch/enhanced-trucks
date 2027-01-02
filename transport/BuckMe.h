@@ -72,7 +72,9 @@ struct Payment {
             elapsed = 0.f;
             return true;
         }
-        after = read(true);
+        // VISE 1.2.2 refresh=true scans the whole script heap synchronously.
+        // Poll inventory only and leave the HUD alone.
+        after = read(false);
         if (after >= 0 && after - before == submitted)
             state = State::Confirmed;
         else if (elapsed >= 8.f)

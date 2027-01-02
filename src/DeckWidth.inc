@@ -4,19 +4,87 @@ static DeckPreview parkedView{};
 static bool rolled{}, reported{}, fromItem{};
 static unsigned baseline{};
 static uint64_t nextCheck{}, lostAt{};
+static uint64_t retryAt{}, probeAt{};
+static bool ownsSurface(Entity truck, Entity sheet) {
+    return wide(truck) && sheet.valid() &&
+           (sheet == parkedView.support.sheet || sheet == parkedView.rightSupport.sheet) && same(sheet, Steel);
+}
+static void removeSurfaces() {
+    if (parkedView.support.sheet.valid() || parkedView.rightSupport.sheet.valid()) {
+        parkedView.support.remove();
+        parkedView.rightSupport.remove();
+        logLine("DeckWidth: stowed edge supports withdrawn.");
+    }
+    probeAt = 0;
+}
+static bool footNearby(Entity truck) {
+    const Entity ped = PLAYER::PLAYER_PED_ID();
+    return alive(ped) && !alive(PED::GET_VEHICLE_PED_IS_USING(ped, false)) && parked(truck) &&
+           DeckContact::separation(point(ped),point(truck,-3.f)) < 16.f;
+}
+// The palette scale does not affect the original vehicle collision.
+// Use the same physical footprint as the lowered bed for a nearby walker.
+static void walkSurface(uint64_t now) {
+    if (lostAt || workshopTruck == owner || !footNearby(owner))
+        return removeSurfaces();
+    const auto *state = findVehicle(owner);
+    if (state && (state->steel.mode != Idle || state->objectCargo.object.valid()))
+        return removeSurfaces();
+    if (now < retryAt) return;
+    const Cargo empty{};
+    const Cargo &cargo = state ? state->cargo : empty;
+    auto &left = parkedView.support;
+    auto &right = parkedView.rightSupport;
+    const auto &spec = parkedView.spec;
+    const float side = spec.supportOffset;
+    V base = parkedView.parts[0].rest.p;
+    base.z -= .012f; // keep the stock centre as the highest surface
+    auto place = [&](DeckSurface &s, float shift) {
+        auto prior = s.sheet;
+        if (!s.update(cargo, owner, base, .016f, nominalTilt, 0, spec, shift)) return false;
+        if (prior != s.sheet) {
+            probeAt = 0;
+            if (!same(owner, parkedView.key) || !footNearby(owner) || !transporter(owner)) return false;
+        }
+        if (GET_ENTITY_COLLISION_DISABLED(s.sheet)) s.enable(cargo, owner);
+        return s.enabled;
+    };
+    if (!(side > 0) || !place(left,-side) || !place(right,side) || left.sheet == right.sheet) {
+        removeSurfaces();
+        retryAt = now + 2500;
+        return;
+    }
+    if (now < probeAt) return;
+    int hits = 0;
+    for (auto *s : {&left, &right}) {
+        for (float y : {-3.7f,-1.9f,-.2f,1.7f}) {
+            V at = DeckSurface::surfacePoint(s->sheet, y, copysignf(1.19f,s->offset));
+            auto hit = verticalHit(at,owner,owner);
+            hits += hit.entity == s->sheet && fabsf(at.z-hit.z) < .08f;
+        }
+    }
+    char line[96];
+    snprintf(line,sizeof line,"DeckWidth: stowed edge probes %d/8 at +/-1.72 m.",hits);
+    logLine(line);
+    probeAt = hits == 8 ? UINT64_MAX : now + 3000;
+}
 static void clear() {
+    removeSurfaces();
     deckDraw::forget(parkedView.initial.vehicle, parkedView.initial.rig);
     parkedView = {};
     owner = {};
-    nextCheck = lostAt = 0;
+    nextCheck = lostAt = retryAt = 0;
     fromItem = rolled = reported = false;
 }
+static int installedWidth(Entity h);
 static bool fit(Entity h, bool wantWide, const deckReload::Snapshot *prior = nullptr, uint64_t now = 0, bool fittedItem = false) {
-    if (!h.valid() || driven() != h || !largeCarrier(model(h)) || !transporter(h))
+    auto selected = [&]() { return fittedItem ? alive(h) && installedWidth(h)==2 && !slideActive(h)
+                                             : driven() == h; };
+    if (!h.valid() || !selected() || !largeCarrier(model(h)) || !transporter(h))
         return logLine("DeckWidth: sit in a large carrier with the sliding bed."), false;
     if (owner.valid() && owner != h)
         return logLine("DeckWidth: restore the previous truck first."), false;
-    if (workshopBlocked(h) || (!fittedItem && !carrierAccess::canAcceptCargo(h)))
+    if (!fittedItem && (workshopBlocked(h) || !carrierAccess::canAcceptCargo(h)))
         return logLine("DeckWidth: park, empty and stow the bed outside a job."), false;
     if (!wantWide) {
         clear();
@@ -37,7 +105,8 @@ static bool fit(Entity h, bool wantWide, const deckReload::Snapshot *prior = nul
     auto &pose = candidate.parts[0].rest;
     if (!(fabsf(pose.scale.x - 1.f) < .02f) ||
         candidate.initial.slot(GET_ENTITY_BONE_INDEX_BY_NAME(h, largeBed.frame)) < 0 ||
-        candidate.initial.slot(GET_ENTITY_BONE_INDEX_BY_NAME(h, 0xa4f43033u)) < 0) {
+        (candidate.initial.count == candidate.initial.total &&
+         candidate.initial.slot(GET_ENTITY_BONE_INDEX_BY_NAME(h, 0xa4f43033u)) < 0)) {
         char msg[120];
         snprintf(msg, sizeof msg, "DeckWidth: unsupported frame or scale %.3f %.3f %.3f.",
                  pose.scale.x, pose.scale.y, pose.scale.z);
@@ -47,7 +116,7 @@ static bool fit(Entity h, bool wantWide, const deckReload::Snapshot *prior = nul
     widen(candidate.spec);
     candidate.truck = h;
     baseline = deckDraw::widePasses.load();
-    if (driven() != h || !candidate.publish())
+    if (!selected() || !candidate.publish())
         return logLine("DeckWidth: truck or rig changed."), false;
     parkedView = candidate;
     owner = h;
@@ -77,11 +146,11 @@ static int installedWidth(Entity h) {
     return bed;
 }
 static void followItem(Entity h) {
-    if (!h.valid() || !largeCarrier(model(h)) || workshopBlocked(h) || workshopTruck==h) return;
+    if (!alive(h) || !largeCarrier(model(h)) || slideActive(h) || workshopTruck==h) return;
     const int state=installedWidth(h);
     if (state<0) return;
     if (state!=2) {
-        if (owner==h && fromItem) {
+        if (owner==h && fromItem && state==1) {
             clear();
             logLine("DeckWidth: native wide part removed, stock rendering restored.");
         }
@@ -109,40 +178,37 @@ static void maintain(uint64_t now) {
     }
     if (slideActive(owner)) {
         rolled = true;
-        return;
+        return removeSurfaces();
     }
     if (!rolled && now < nextCheck)
-        return;
+        return walkSurface(now);
     rolled = false;
     nextCheck = now + 250;
     if (workshopTruck == owner) {
         lostAt = 0;
-        return;
+        return removeSurfaces();
+    }
+    if (fromItem && installedWidth(owner)==1) {
+        logLine("DeckWidth: fitted bed replaced, restoring stock.");
+        return clear();
     }
     const bool fitted = transporter(owner);
     if (fitted && !lostAt && parkedView.publish())
-        return;
+        return walkSurface(now);
+    removeSurfaces();
     // Mod shop previews and LOD changes may temporarily replace the rig.
     // Drop the stale render key immediately, then verify the new rig by name.
     if (!lostAt) {
         lostAt = now;
         deckDraw::forget(parkedView.initial.vehicle, parkedView.initial.rig);
     }
-    DeckPreview rebuilt{};
-    if (fitted && rebuilt.capture(owner) && rebuilt.used &&
-        fabsf(rebuilt.parts[0].rest.scale.x - 1.f) < .02f &&
-        rebuilt.initial.slot(GET_ENTITY_BONE_INDEX_BY_NAME(owner, largeBed.frame)) >= 0 &&
-        rebuilt.initial.slot(GET_ENTITY_BONE_INDEX_BY_NAME(owner, 0xa4f43033u)) >= 0) {
-        rebuilt.truck = owner;
-        if (rebuilt.publish()) {
-            parkedView = rebuilt;
-            lostAt = 0;
-            baseline = deckDraw::widePasses.load();
-            reported = false;
-            return logLine("DeckWidth: rebound to verified large bed.");
-        }
+    if (fitted && parkedView.rebindRig() && parkedView.publish()) {
+        lostAt = 0;
+        baseline = deckDraw::widePasses.load();
+        reported = false;
+        return walkSurface(now);
     }
-    if (now - lostAt >= 2000) {
+    if (!fromItem && !fitted && now - lostAt >= 2000) {
         logLine("DeckWidth: lost bed or rig, clearing selection.");
         clear();
     }
@@ -151,6 +217,13 @@ static void maintain(uint64_t now) {
 // VISE shutdown no longer permits natives. New code rechecks the physical
 // truck, its rig, cargo, job and parked state before publishing a fresh copy.
 static void retire() {
+    auto &edges = deckReload::et_wide_surfaces_v1;
+    edges = {};
+    if (owner.valid() && (fromItem || parkedView.support.sheet.valid() || parkedView.rightSupport.sheet.valid())) {
+        edges = {deckReload::record(GetTickCount64(),owner,parkedView.key,
+                    uintptr_t(parkedView.initial.vehicle),uintptr_t(parkedView.initial.rig)),
+                 parkedView.support.sheet,parkedView.rightSupport.sheet};
+    }
     auto &handoff = deckReload::et_deck_handoff_v1;
     handoff = {};
     if (fromItem || !owner.valid() || rolled || lostAt || !reported || parkedView.truck != owner || workshopTruck == owner)
@@ -186,6 +259,21 @@ static void tick(bool running, uint64_t now) {
     static bool firstTick = true;
     if (firstTick) {
         firstTick = false;
+        deckReload::Surfaces edges{};
+        if (deckReload::readExport("et_wide_surfaces_v1",edges) && edges.owner.fresh(now)) {
+            for (auto sheet : {edges.left,edges.right}) {
+                if (!same(sheet,Steel) || game::invoke<int>(vise::natives::ENTITY::GET_ENTITY_ALPHA,sheet) != 0)
+                    continue;
+                DeckSurface old{};
+                old.sheet = sheet;
+                old.remove();
+            }
+            auto truck = edges.owner.truck;
+            if (running && !pending && !h.valid() && same(truck,edges.owner.model) &&
+                !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && !STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS() &&
+                installedWidth(truck) == 2)
+                followItem(truck);
+        }
         deckReload::Snapshot prior{};
         if (running && !pending && deckReload::readPrevious(prior) && prior.time &&
             !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && !STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS())
@@ -200,8 +288,11 @@ static void tick(bool running, uint64_t now) {
     if (previous!=h || now>=check) {
         previous=h;
         check=now+150;
-        if (h.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && !STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS())
-            followItem(h);
+        if (!DLC::GET_IS_LOADING_SCREEN_ACTIVE() && !STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS()) {
+            if (h.valid()) followItem(h);
+            else if (!owner.valid() && !pending)
+                followItem(PLAYER::GET_PLAYERS_LAST_VEHICLE());
+        }
     }
     if (pending) {
         if (valid)

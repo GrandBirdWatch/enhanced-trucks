@@ -39,6 +39,8 @@ Works with Tequila Native PC, LMB, VODKA and VODKA Continued with VISE.
 
 ## Loading and unloading a flatbed
 
+For truck customization, install SprayGate 0.36.0 or later. Drive an empty truck into a mod shop and open **Freight**. You can operate the deck and transport cargo with Enhanced Trucks alone.
+
 <a href="docs/images/car-on-ramp.jpg"><img src="docs/images/car-on-ramp.jpg" width="100%" alt="A dark green SUV on a tilted flatbed with the winch cable attached to its front bumper"></a>
 
 Use a **’97 Benson** or **MB2-10** with a carrier bed.
@@ -48,6 +50,14 @@ Use a **’97 Benson** or **MB2-10** with a carrier bed.
 3. **Unload.** Park and lower the bed. Get into the car, follow the unhook prompt and back down slowly.
 
 <a name="basket"></a>
+
+## Yellow cargo straps
+
+Park and walk to a yellow tie-down at the edge of the truck or trailer bed. Hold the button shown at the ratchet or strap end. Release every strap crossing the same load. For pipe bundles held by two straps, release both and let the load settle before lifting. To secure the original load, set it back in place, wait for it to settle and hold the prompt again. Where the game only identifies the strap, the load stays attached.
+
+### Cable reels
+
+Park the semitrailer carrying five cable reels. On foot, stand beside a strap ratchet on either edge of the bed and hold the interaction button shown by the game. To secure a reel again, keep it upright and still in its original position and hold the prompt at the ratchet.
 
 ## Cherry picker controls
 
@@ -63,6 +73,8 @@ Park the **D7700** and leave the cab empty. Stand in the basket near the hinge a
 | Rotate the base | Hold the handbrake and move the left stick left or right |
 
 **Mod settings**　<kbd>F4</kbd> → Extensions & Custom Menus → Enhanced Trucks
+
+The external steel ramp is off by default. Enable it here to deploy it with <kbd>U</kbd> or the side lever. The sliding bed works independently.
 
 <a name="uninstall"></a>
 

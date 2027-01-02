@@ -43,7 +43,7 @@ struct Order {
     Phase phase{Phase::Idle};
     std::uint64_t id{};
     Health initial{}, lowest{};
-    int deduction{}, due{};
+    int baseFare{fare}, deduction{}, due{};
     const char *failure{};
     bool released{};
     float missing{}, stopped{};
@@ -84,8 +84,8 @@ struct Order {
             return std::clamp(before - worst, 0.f, 1.f);
         };
         float damage = .7f * loss(initial.body, lowest.body) + .3f * loss(initial.engine, lowest.engine);
-        deduction = static_cast<int>(std::lround(damage * fare));
-        due = fare - deduction;
+        deduction = static_cast<int>(std::lround(damage * baseFare));
+        due = baseFare - deduction;
         enter(Phase::Delivered);
     }
 
@@ -112,11 +112,15 @@ struct Order {
 
         switch (phase) {
         case Phase::Pickup:
-            if (sample.atPickup && sample.cargoPresent && initial.valid && sample.health.valid)
-                enter(Phase::Loading);
+            // The exact assigned pair can already be secured before the first
+            // stationary sample in the pickup radius. Never send it back.
+            if (sample.cargoPresent && initial.valid && sample.health.valid &&
+                (sample.atPickup || sample.linked))
+                enter(sample.linked && sample.stowed ? Phase::Hauling : Phase::Loading);
             break;
         case Phase::Loading:
-            if (sample.linked && sample.stowed && sample.atPickup)
+        case Phase::Reload:
+            if (sample.linked && sample.stowed)
                 enter(Phase::Hauling);
             break;
         case Phase::Hauling:
@@ -150,10 +154,6 @@ struct Order {
             } else {
                 stopped = 0;
             }
-            break;
-        case Phase::Reload:
-            if (sample.linked && sample.stowed)
-                enter(Phase::Hauling);
             break;
         default:
             break;

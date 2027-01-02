@@ -8,8 +8,9 @@ struct Site {
     uint64_t model{};
     Hash label{};
     uiText::Id localizedName{uiText::Id::Count};
+    const char *name{};
     const char *displayName() const {
-        return localizedName == uiText::Id::Count ? nullptr : uiText::get(localizedName);
+        return localizedName == uiText::Id::Count ? name : uiText::get(localizedName);
     }
 };
 } // namespace transport

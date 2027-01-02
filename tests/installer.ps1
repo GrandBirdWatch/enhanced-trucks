@@ -49,31 +49,16 @@ function Get-FixtureHash($Path) {
     try { return [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($Path))).Replace('-','') }
     finally { $sha.Dispose() }
 }
-$fixture = Join-Path $base 'clip.wav'
-Set-Content -LiteralPath $fixture -Value 'short test clip'
-$hash = Get-FixtureHash $fixture
 $previousPlugin = Join-Path $base 'previous.asi'
 Set-Content -LiteralPath $previousPlugin -Value 'previous public build'
 $previousHash = Get-FixtureHash $previousPlugin
-$script = [IO.File]::ReadAllText($warning).Replace('0950932FEF9C050ECB1DC2E4E019CD146DF693F3F96A8BDD89FE38838A6B4C36',$hash)
+$script = [IO.File]::ReadAllText($warning)
 $script += @'
 
 if ($env:ET_CHILD) {
     $childPath = $env:ET_CHILD
     $testRoot = $env:ET_ROOT
     $testExe = Split-Path -Leaf $childPath
-    $fixture = $env:ET_CLIP
-}
-function Find-TruckGame { return 'fixture' }
-function New-TruckWarning($Game, $Work) {
-    if ($env:ET_CHILD -and $Workspace -ne $package) {
-        if ((Split-Path -Parent $Work) -ne $package -or $env:TEMP -ne $Work -or $env:TMP -ne $Work -or
-            $env:APPDATA -ne $Work -or $env:LOCALAPPDATA -ne $Work -or $env:USERPROFILE -ne $Work -or $env:FFREPORT) {
-            throw 'Audio tools or scratch files outside this mod'
-        }
-        [IO.File]::WriteAllText((Join-Path $Work 'fake-tool-output'), 'test')
-    }
-    return $fixture
 }
 function Get-TruckProcesses {
     if ($env:ET_OFFLINE) { return }
@@ -149,7 +134,6 @@ try {
         $env:LOCALAPPDATA = $base
         $env:ET_CHILD = $childPath
         $env:ET_ROOT = $testRoot
-        $env:ET_CLIP = $fixture
         if ($testExe -like 'larp*.exe') {
             Set-Content "$testRoot/larp-game-dir.txt" $gameFolder -Encoding UTF8
         } else {
@@ -195,7 +179,7 @@ try {
         Invoke-PlayerButton 'Install'
         & $install -Runner $testRoot -Check
         & $install -Runner $testRoot
-        if ((Get-FixtureHash $audio) -ne $hash -or (Test-Path "$testRoot/native/plugins")) { throw 'Wrong resource' }
+        if ((Test-Path $audio) -or (Test-Path "$testRoot/native/plugins")) { throw 'Wrong resource' }
         $simulateTimeout = $true
         Expect-Refusal { & $install -Runner $testRoot -Uninstall } 'Mock timeout'
         $simulateTimeout = $false
@@ -211,8 +195,9 @@ try {
         if ((Get-Content $asi) -ne 'changed') { throw 'Modified ASI removed' }
         Remove-Item -LiteralPath $asi
         [IO.File]::Move("$asi.save",$asi)
+        New-Item -ItemType Directory -Path (Split-Path -Parent $audio) | Out-Null
         Set-Content $audio 'custom'
-        Expect-Refusal { & $install -Runner $testRoot -Check } 'Unexpected ramp-warning.wav'
+        & $install -Runner $testRoot -Check
         & $install -Runner $testRoot -Uninstall
         if ((Get-Content $audio) -ne 'custom' -or (Get-Content "$folder/other.asi") -ne 'other' -or
             (Get-Content "$testRoot/MuleRamp.ini") -ne 'keep' -or (Test-Path $asi)) { throw 'Ownership failure' }

@@ -12,9 +12,6 @@
 #ifndef MULE_TEST
 #include "SteelSpawn.h"
 #include <vise/game_ui.hpp>
-#include "shop/Tab.h"
-#include "shop/Observe.h"
-#include "shop/FactoryBeds.h"
 #endif
 #include <math.h>
 #include <stdio.h>
@@ -23,6 +20,7 @@
 #include <algorithm>
 #include <atomic>
 #include <list>
+#include <vector>
 #include <memory>
 
 namespace mule {
@@ -35,9 +33,6 @@ constexpr uint64_t MB210 = 0x449A8943A9DA8B26ull;
 constexpr uint64_t Biff = 0xDDEF8843112B2F92ull, Rubble = 0xA8E5B3B75595F855ull;
 constexpr uint64_t D7700 = 0x81641535832FBD74ull, Yankee = 0x3F0D910B190DB6FCull;
 constexpr uint32_t MBWideTransport = 0xFFFFF3D8u;
-#ifndef MULE_TEST
-static_assert(MBWideTransport==etshop::carrier::wideId);
-#endif
 constexpr uint32_t BensonTransport = 0xe5ad64b7, MBTransport = 0x09c65b81;
 struct CarrierModel {
     uint64_t key;
@@ -77,6 +72,18 @@ struct Ramp {
     int lipCm = -65, heightCm = 0;
     float supportX{};
     Entity settlingExcavator{};
+    struct Scoop {
+        Entity car{};
+        V lastTruck{};
+        uint64_t model{};
+        float entry{}, reversed{}, dwell{};
+        bool sampled{}, supportOnly{};
+        struct Wheels {
+            float radius[4]{};
+            bool measured{}, lifted{}, frontHeld{};
+        } wheels{};
+        float correction{}, logWait{};
+    } scoop{};
 };
 static bool carrierRamp(const Ramp &r) {
     return r.key == Mule ? r.muleCarrier : carrierModel(r.key);
@@ -104,7 +111,10 @@ struct Cargo {
     uint64_t truckKey;
     V onSlope{};
     TrackMount mount{};
+    Entity scoopDriver{};
+    bool offerSeen{};
 };
+namespace npcRelease { static bool busy(Entity truck); }
 struct VehicleState;
 static VehicleState *findVehicle(Entity h);
 static VehicleState &trackVehicle(Entity h);
@@ -112,7 +122,7 @@ static Entity cargoOwner(Entity car);
 static const Cargo *cargoFor(Entity h);
 static const Ramp *steelFor(Entity h);
 static bool slideActive(Entity h);
-namespace deckWidth { static bool wide(Entity h); }
+namespace deckWidth { static bool wide(Entity h); static void removeSurfaces(); }
 static bool transporter(Entity h);
 static float carrierDeckShift(Entity h, uint64_t key);
 static float carrierRear(Entity h, uint64_t key);
@@ -501,6 +511,8 @@ static void adjustRamp(Ramp &r, const Cargo &load, Command cmd) {
     logLine(message);
 }
 static void extend(Ramp &r, const Cargo &load) {
+    if (!settings::externalSteel)
+        return abortRamp(r, "External steel: deployment disabled.");
     findPivot(r, load);
     solvePitch(r);
     V p = lip(r);
@@ -510,6 +522,8 @@ static void extend(Ramp &r, const Cargo &load) {
     // Only the returned object belongs to this plugin. Never claim a nearby prop.
     if (!spawnObject(Steel, p, &r.plate) || !same(r.plate, Steel))
         return abortRamp(r, "Ramp: steel plate spawn failed.");
+    if (!settings::externalSteel)
+        return abortRamp(r, "External steel: disabled during spawn.");
     if (!same(r.truck, r.key))
         return abortRamp(r, "Ramp: truck lost during spawn.");
     SET_ENTITY_VISIBLE(r.plate, true);
@@ -633,7 +647,13 @@ constexpr float steelControlY = -1.95f;
 static float sideControlY(uint64_t key) { return largeCarrier(key) ? -2.78f : steelControlY; }
 static float sideControlY(Entity h, uint64_t key) { return sideControlY(key) + carrierDeckShift(h, key); }
 static float leverX(uint64_t key) { return largeCarrier(key) ? 1.52f : 1.28f; }
+static bool steelAvailable(Entity truck) {
+    const auto *r = steelFor(truck);
+    return settings::externalSteel || (r && r->mode != Idle);
+}
 static bool atSteelControl(Entity h) {
+    if (!steelAvailable(h))
+        return false;
     Ped ped = PLAYER::PLAYER_PED_ID();
     if (!alive(ped) || alive(PED::GET_VEHICLE_PED_IS_USING(ped, false)) || !carrier(h) ||
         alive(VEHICLE::GET_DRIVER_OF_VEHICLE(h)))
@@ -671,7 +691,7 @@ static Station station(Entity h) {
             return Station::Hood;
     }
     const float shift = carrierDeckShift(h, key);
-    if (fabsf(p.x) > 1.16f && fabsf(p.x) < 2.85f && fabsf(p.y - sideControlY(key) - shift) < .85f)
+    if (steelAvailable(h) && fabsf(p.x) > 1.16f && fabsf(p.x) < 2.85f && fabsf(p.y - sideControlY(key) - shift) < .85f)
         return Station::SteelLever;
     const float deckY = originalCarrier(key) ? deckControlY(h, key)
                       : (largeCarrier(key) ? -5.20f : -4.38f) + shift;
@@ -783,6 +803,8 @@ static Entity steelTarget(Entity &aboard, bool &onFoot) {
     return h;
 }
 static void begin(Ramp &r, const Cargo &load, Command cmd, Entity h, Entity aboard, bool onFoot) {
+    if (cmd != Inspect && !settings::externalSteel)
+        return;
     uint64_t key = model(h);
     if (key != Mule && !carrier(h)) {
         char msg[128];
@@ -794,6 +816,8 @@ static void begin(Ramp &r, const Cargo &load, Command cmd, Entity h, Entity aboa
         return logLine("Ramp: stop first.");
     r.muleCarrier = key == Mule && transporter(h);
     const bool carrierBed = key == Mule ? r.muleCarrier : carrierModel(key);
+    if (cmd != Inspect && deckWidth::wide(h))
+        deckWidth::removeSurfaces();
     if (carrierBed && cmd != Inspect && !clearStaleSupport(h))
         return;
     if (carrierBed)
@@ -900,8 +924,8 @@ static void begin(Ramp &r, const Cargo &load, Command cmd, Entity h, Entity aboa
     target(r, 0);
     logLine("Ramp: checking original bed movement.");
 }
-// The load outlives the ramp. Only the player's car, observed approaching
-// from behind while the ramp was down, is eligible for one automatic latch.
+// The load outlives the ramp. Native confirmation is shared by drive-on
+// loading and the driver backing the fully lowered slide under another car.
 static bool connected(const Cargo &load) {
     return same(load.truck, load.truckKey) && same(load.car, load.model) &&
            (load.mount.active ? IS_ENTITY_ATTACHED_TO_ENTITY(load.car, load.truck)
@@ -948,6 +972,10 @@ static void monitor(float dt, Ramp &ramp, Cargo &load, bool sliding = false) {
         return logLine(released ? "Ramp: game released the car."
                              : "Ramp: native load not confirmed. Check before driving.");
     }
+    if (load.mount.releasing && load.timeout <= 0) {
+        load.mount.releasing = false;
+        logLine("Benson dock: native release not confirmed. Retry when stopped.");
+    }
     if (!load.confirmed) {
         load.confirmed = true;
 #ifndef MULE_TEST
@@ -960,20 +988,136 @@ static void monitor(float dt, Ramp &ramp, Cargo &load, bool sliding = false) {
         logLine("Ramp: car secured by game. Use the original release in the car.");
     }
 }
-static void latch(float dt, Ramp &ramp, Cargo &load, Entity slope = {}) {
-    if (load.car.valid() || (ramp.mode != Down && ramp.mode != Ready) || hasDeckObject(ramp.truck))
+static void supportScoop(Ramp &ramp, Entity slope, float dt);
+static bool scoopAxles(const Ramp &ramp, Entity sheet);
+// Track the exact vehicle entering at the lip, regardless of occupants.
+// A side swipe or a car already above the deck is not a rear approach.
+static Entity reverseScoop(Ramp &ramp, Entity slope, float elapsed) {
+    auto &s = ramp.scoop;
+    const auto truck = ramp.truck;
+    V now = point(truck), front = point(truck, 1);
+    float back = (s.lastTruck.x - now.x) * (front.x - now.x) +
+                 (s.lastTruck.y - now.y) * (front.y - now.y);
+    auto reset = [&]() {
+        s = {};
+        s.lastTruck = now;
+        s.sampled = true;
+        return Entity{};
+    };
+    if (!s.sampled || !(fabsf(back) <= elapsed * 12.f))
+        return reset();
+    s.lastTruck = now;
+    auto probe = [&](float along, float x) {
+        auto at = point(slope, ramp.rear + along, x - .0625f - ramp.supportX, .045f);
+        return verticalHit(at, truck, truck).entity;
+    };
+    const bool first = !s.car.valid();
+    if (first) {
+        if (back < .008f)
+            return {};
+        // Catch the bumper before the first axle reaches the moving sheet.
+        s.car = probe(-.65f, 0);
+        if (!alive(s.car) || !IS_ENTITY_A_VEHICLE(s.car))
+            s.car = probe(-.12f, 0);
+        if (!alive(s.car) || !IS_ENTITY_A_VEHICLE(s.car))
+            s.car = probe(.12f, 0);
+        if (!alive(s.car) || s.car == truck || !IS_ENTITY_A_VEHICLE(s.car))
+            return reset();
+        s.model = model(s.car);
+    }
+    if (!same(s.car, s.model) || trackedModel(s.model) || cargoOwner(s.car).valid() ||
+        IS_ENTITY_ATTACHED(s.car))
+        return reset();
+    V p = relative(slope, s.car);
+    p.x += .0625f + ramp.supportX;
+    float along = p.y - ramp.rear;
+    float alignment = fabsf(cosf(GET_ENTITY_HEADING(s.car) - GET_ENTITY_HEADING(truck)));
+    if (!(fabsf(p.x) < (first || along < 0 ? .80f : 1.1f) &&
+          alignment > (first ? .94f : .86f) && along > -4.f && along < 5.75f))
+        return reset();
+    if (first) {
+        if (along > .55f || (s.car == ramp.blocked && along >= -.10f))
+            return reset();
+        s.entry = along;
+        logLine("Benson scoop: car at lip while reversing.");
+    }
+    s.reversed += back;
+    // Preserve a confirmed rear entry while braking or straightening.
+    // A fresh approach is still required after pulling off the vehicle.
+    s.correction = fmaxf(0.f,s.correction-back);
+    if (s.correction > 1.2f || (s.correction > .2f && along < -.1f))
+        return reset();
+    s.logWait -= elapsed;
+    auto waitFor = [&](const char *why) {
+        s.dwell = 0;
+        if (s.logWait <= 0 && along > .55f) {
+            char msg[192];
+            snprintf(msg,sizeof msg,"Benson scoop: waiting %s x=%.2f along=%.2f cos=%.3f back=%.2f speed=%.2f/%.2f",
+                     why,p.x,along,alignment,s.reversed,GET_ENTITY_SPEED(truck),GET_ENTITY_SPEED(s.car));
+            logLine(msg);
+            s.logWait = 2.f;
+        }
+        return Entity{};
+    };
+    // Job ownership affects latch permission, never physical support.
+    s.supportOnly |= transport::mission::usesCarrier(truck);
+    if (s.supportOnly) return waitFor("job");
+    if (s.reversed < .70f || along - s.entry < 1.20f || along < 1.65f) return waitFor("entry");
+    if (back < -.045f || alignment <= .94f) return waitFor("correction");
+    alignas(16) V lo{}, hi{};
+    bounds(s.model, lo, hi);
+    const float width = hi.x - lo.x, len = hi.y - lo.y;
+    const float half = ramp.supportX ? 1.9f : 1.375f;
+    // Approximate the axle span from the model length. Require body hits
+    // above the sheet near both ends, allowing a little bumper overhang.
+    float span = .31f * len;
+    if (!carrierSizeFits(ramp.key, width, len)) return waitFor("size");
+    if (!(fabsf(p.z-.045f+lo.z)<.55f)) return waitFor("height");
+    if (!(fabsf(GET_ENTITY_SPEED(truck)) < 2.5f && fabsf(GET_ENTITY_SPEED(s.car)) < 2.5f))
+        return waitFor("speed");
+    const bool centered = fabsf(p.x)+width*.5f < half+.12f;
+    const bool within = along-span > .15f && along+span < 6.55f;
+    if (!centered || !within || probe(along-span,p.x)!=s.car || probe(along+span,p.x)!=s.car) {
+        // Mirrors and long overhangs are outside the actual wheelbase.
+        if (!scoopAxles(ramp,slope)) return waitFor(!centered ? "side" : !within ? "span" : "body");
+    }
+    s.dwell += fminf(.10f, elapsed);
+    return s.dwell >= .20f ? s.car : Entity{};
+}
+static void latch(float dt, Ramp &ramp, Cargo &load, Entity slope = {}, bool verified = false) {
+    if (load.car.valid() || (ramp.mode != Down && ramp.mode != Ready) ||
+        npcRelease::busy(ramp.truck) || hasDeckObject(ramp.truck)) {
+        ramp.scoop = {};
         return;
+    }
     ramp.scan += dt;
+    // The latch is polled at ~10 Hz. Wheel contact must follow the sheet
+    // every frame, including the interval before the car can be latched.
+    if (verified && slope.valid() && ramp.scoop.car.valid()) {
+        if (driven() != ramp.truck)
+            ramp.scoop = {};
+        else
+            supportScoop(ramp, slope, dt);
+    }
     if (ramp.scan < 0.09f)
         return;
     float elapsed = ramp.scan;
     ramp.scan = 0;
     Entity car = driven();
+    const bool scooping = verified && slope.valid() && carrierRamp(ramp) && car == ramp.truck;
+    if (scooping) {
+        ramp.still = 0;
+        car = reverseScoop(ramp, slope, elapsed);
+        if (ramp.scoop.car.valid() && !ramp.scoop.wheels.measured)
+            supportScoop(ramp, slope, dt);
+    } else {
+        ramp.scoop = {};
+    }
     // Finish only the player's own pending B3000 latch if they dismount
     // during the stationary dwell. Never re-arm an explicit unhook.
     const Entity pending = ramp.settlingExcavator;
     ramp.settlingExcavator = {};
-    if (!car.valid() && pending.valid() && ramp.supportX && slope.valid() &&
+    if (!scooping && !car.valid() && pending.valid() && ramp.supportX && slope.valid() &&
         pending == ramp.approaching && pending != ramp.blocked && same(pending, Excavator) &&
         !alive(VEHICLE::GET_DRIVER_OF_VEHICLE(pending)))
         car = pending;
@@ -1009,16 +1153,16 @@ static void latch(float dt, Ramp &ramp, Cargo &load, Entity slope = {}) {
     float speed = fabsf(GET_ENTITY_SPEED(car));
     float heading = cosf(GET_ENTITY_HEADING(car) - GET_ENTITY_HEADING(ramp.truck));
     float z = p.z - ref;
-    bool armed = car == ramp.approaching && car != ramp.blocked && car != ramp.originalCar;
+    bool armed = scooping || (car == ramp.approaching && car != ramp.blocked && car != ramp.originalCar);
     bool aligned = (longBed ? fabsf(heading) > .94f : heading > .966f);
     bool hook = IS_ENTITY_ATTACHED(car) || (armed && nativeLink(ramp.truck, car));
     bool stopped = parked(ramp.truck);
     const bool movingDeck = longBed && slope.valid();
     const float maxHeight = longBed ? 2.05f : 1.25f;
-    bool fits = armed && fabsf(p.x) < (longBed ? .65f : .48f) && along > (longBed ? 1.50f : 1.3f) &&
+    bool fits = armed && fabsf(p.x) < (scooping && ramp.supportX ? .80f : longBed ? .65f : .48f) && along > (longBed ? 1.50f : 1.3f) &&
                 along < (largeCarrier(ramp.key) ? 5.25f : longBed ? 4.10f : 2.65f) &&
                 z > (longBed ? .04f : .15f) && z < maxHeight &&
-                aligned && speed < .30f && stopped && !hook;
+                aligned && (scooping || (speed < .30f && stopped)) && !hook;
     if (longBed && ramp.latchLog <= 0 && speed < .55f) {
         char line[220];
         snprintf(line, sizeof line,
@@ -1029,16 +1173,21 @@ static void latch(float dt, Ramp &ramp, Cargo &load, Entity slope = {}) {
         ramp.latchLog = 3.f;
     }
     if (!fits) {
+        ramp.scoop.dwell = 0;
         ramp.still = 0;
         return;
     }
     ramp.still += elapsed;
-    if (ramp.still < (longBed ? .55f : .80f)) {
+    if (!scooping && ramp.still < (longBed ? .55f : .80f)) {
         if (movingDeck && ramp.supportX && same(car, Excavator))
             ramp.settlingExcavator = car;
         return;
     }
     ramp.still = 0;
+    if (scooping) {
+        ramp.scoop = {};
+        ramp.approaching = {};
+    }
     uint64_t key = model(car);
     if (longBed && trackedModel(key) && (movingDeck || transporter(ramp.truck)))
         return lockTracks(ramp, load, car, z, heading < 0, movingDeck);
@@ -1068,8 +1217,16 @@ static void latch(float dt, Ramp &ramp, Cargo &load, Entity slope = {}) {
         ramp.blocked = car;
         return logLine("Benson: lowered slot unavailable. Car left free.");
     }
+    if (scooping) {
+        char line[112];
+        snprintf(line, sizeof line, "Benson scoop: supported on deck, requesting native latch. driver=%d passengers=%d",
+                 int(alive(VEHICLE::GET_DRIVER_OF_VEHICLE(car))), int(VEHICLE::GET_VEHICLE_NUMBER_OF_PASSENGERS(car)));
+        logLine(line);
+    }
     requestLoad(load, ramp.truck, car, key, ramp.bed, ramp.key, movingDeck ? relative(ramp.truck, car) : V{},
                 captureSlot, fitsCarrier && captureSlot);
+    if (scooping && load.car == car)
+        load.scoopDriver = VEHICLE::GET_DRIVER_OF_VEHICLE(car);
 }
 static void frame(Ramp &r, Cargo &load, float dt, Command cmd,
                   Entity selected = {}, Entity aboard = {}, bool onFoot = false) {
@@ -1425,6 +1582,7 @@ struct DeckGuard {
 #include "BensonMotion.inc"
 #include "ObjectCargo.inc"
 #include "ForkliftCargo.inc"
+#include "ReelCargo.inc"
 #include "BasketControl.inc"
 #include "TrackedCargo.inc"
 #include "CargoTracker.inc"
@@ -1534,10 +1692,14 @@ bool workshopBlocked(Entity truck) {
 
 // VISE serializes both scripts on the game thread. The shop holds the
 // reservation across part verification waits. Never call natives on release.
-static std::atomic<bool> workshopOnline{};
+static std::atomic<bool> workshopOnline{}, workshopPreviewFree{};
 static int workshopAccess(Entity h, unsigned op) {
     // 0 checks availability, 1 reserves, 2 releases, 3 probes the provider.
     if (op == 3) return workshopOnline ? 1 : -1;
+    // Capability probe. A legacy integrated shop never claims this operation.
+    if (op == 4) return workshopOnline ? 1 : -1;
+    // Delegate static preview only once our renderer is fully stopped.
+    if (op == 5) return workshopOnline && workshopPreviewFree ? 1 : -1;
     if (!workshopOnline || !h.valid())
         return -1;
     if (op == 2) {
@@ -1553,11 +1715,65 @@ static int workshopAccess(Entity h, unsigned op) {
 }
 
 #include "DeckWidth.inc"
+#include "NpcPayment.inc"
+#include "NpcPrompt.inc"
+#include "NpcRelease.inc"
 #ifndef MULE_TEST
-#include "shop/Workshop.inc"
+// Only transfer the identity of an unanswered offer. Never transfer an
+// input, a bank transaction, or a command to release a vehicle.
+namespace offerSwitch {
+struct Snapshot {
+    uint64_t signature{}, when{};
+    Entity truck{}, car{}, npc{}, player{};
+    uint64_t truckKey{}, carKey{};
+    int amount{};
+};
+static_assert(sizeof(Snapshot) == 104);
+constexpr uint64_t format = 0x45544f4600010001ull;
+extern "C" {
+__declspec(dllexport) Snapshot et_unpaid_offer_v1{};
+}
+static void retire() {
+    const auto &d = npcRelease::deal;
+    if (d.phase == npcRelease::Phase::Offer && npcPayment::payment.state == npcPayment::State::Idle)
+        et_unpaid_offer_v1 = {format,GetTickCount64(),d.truck,d.car,d.npc,d.player,d.truckKey,d.carKey,d.amount};
+}
+static void resume() {
+    static bool checked{};
+    if (checked) return;
+    checked = true;
+    Snapshot old{};
+    if (!deckReload::readExport("et_unpaid_offer_v1",old)) {
+        // Before the offer export existed, the development switch could
+        // supply a transient, read-only record for the same wide carrier.
+        deckReload::Surfaces prior{};
+        if (!deckReload::readExport("et_wide_surfaces_v1",prior) ||
+            !prior.owner.fresh(GetTickCount64())) return;
+        wchar_t name[80]{};
+        swprintf(name,80,L"Local\\ET-UnpaidOffer-%lu",GetCurrentProcessId());
+        auto map = OpenFileMappingW(FILE_MAP_READ,FALSE,name);
+        if (!map) return;
+        if (auto ptr = MapViewOfFile(map,FILE_MAP_READ,0,0,sizeof old)) {
+            memcpy(&old,ptr,sizeof old);
+            UnmapViewOfFile(ptr);
+        }
+        CloseHandle(map);
+        if (old.truck != prior.owner.truck || old.truckKey != prior.owner.model ||
+            old.when > prior.owner.time || prior.owner.time-old.when > 5000) return;
+        old.player = PLAYER::PLAYER_PED_ID();
+    }
+    const auto now = GetTickCount64();
+    if (old.signature != format || !old.when || now < old.when || now-old.when > 10000 ||
+        DLC::GET_IS_LOADING_SCREEN_ACTIVE() || STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS()) return;
+    logLine(npcRelease::restoreUnpaid(old.truck,old.car,old.npc,old.player,old.truckKey,old.carKey,old.amount)
+          ? "NPC release: unpaid driver verified, requoting." : "NPC release: previous offer unavailable.");
+}
+}
 #endif
 
 static void operateDeck(Entity truck) {
+    if (npcRelease::busy(truck))
+        return;
     auto &state = trackVehicle(truck);
     auto &deck = state.deck;
     if (deck.busy())
@@ -1581,7 +1797,7 @@ static void VISE_CALL keyboard(void *, uint32_t key, int32_t down, uint32_t mods
         eHeld = !up && !alt;
     if (up || held || alt)
         return;
-    if (transport::mission::key(key, ctrl, shift))
+    if (ctrl)
         return;
     if (key == VK_OEM_4)
         command = Rearward;
@@ -1592,13 +1808,22 @@ static void VISE_CALL keyboard(void *, uint32_t key, int32_t down, uint32_t mods
     if (key == VK_OEM_PLUS || key == VK_ADD)
         command = LipUp;
     if (key == 'U')
-        command = ctrl ? Inspect : shift ? ForcePlate : Toggle;
+        command = shift ? ForcePlate : Toggle;
 }
 static void nearbyLever() {
     Entity vehicle = driven();
-    cabDock::identify(vehicle);
-    if (carrier(vehicle))
+    if (carrier(vehicle)) {
+        static Entity lastScan{};
+        static uint64_t nextScan{};
+        auto now = GetTickCount64();
+        if (vehicle != lastScan || now >= nextScan) {
+            lastScan = vehicle;
+            nextScan = now + 1000;
+            recoverCabCargo(vehicle);
+        }
         lastBenson = vehicle;
+    }
+    cabDock::identify(vehicle);
     Entity truck{};
     Station site = Station::Outside;
     if (!vehicle.valid()) {
@@ -1669,7 +1894,11 @@ static void leverPrompt(float dt) {
     bool visible = gameInView();
     if (!visible)
         eHeld = false;
-    bool inside = visible && nearby != Station::Outside && station(truck) == nearby;
+    const auto &offer = npcRelease::deal;
+    const bool negotiating = offer.truck == truck &&
+        (offer.phase == npcRelease::Phase::Waiting || offer.phase == npcRelease::Phase::Offer);
+    bool inside = visible && nearby != Station::Outside && !npcRelease::ownsFocus() &&
+                  !npcRelease::busy(truck) && station(truck) == nearby;
     bool steel = nearby == Station::SteelLever, hood = nearby == Station::Hood;
     bool moving = mode != Idle && mode != Down && mode != Ready;
     bool open = mode == Idle;
@@ -1698,7 +1927,9 @@ static void leverPrompt(float dt) {
                    (entryGuard.captured && onFoot && deckGuard.truck.valid());
     bool legacy = steel && eHeld;
     entryGuard.update(available, nativeHeld || legacy, onFoot);
-    deckGuard.update(reserve ? (available ? truck : deckGuard.truck) : Entity{}, dt);
+    // The normal anti-entry filter also prevents acquiring an occupant as
+    // the lock-on target. Leave this specific occupied car focusable.
+    deckGuard.update(reserve && !negotiating ? (available ? truck : deckGuard.truck) : Entity{}, dt);
     if (!available)
         prompt.hide();
     else
@@ -1732,13 +1963,10 @@ static void startModules() {
     deckDraw::install();
     carrierSlot::install();
     cabDock::install();
+    logLine("NPC release: scoop offers and BuckMe enabled.");
     cargoTracker::install();
-    deckWarning::localBeep::load(L"plugins\\EnhancedTrucks-assets\\warning-v1\\ramp-warning.wav");
-    if (!deckWarning::localBeep::available)
-        deckWarning::localBeep::load(L"plugins\\MuleRamp-assets\\ramp-warning.wav");
     deckWarning::install();
     transport::mission::install();
-    deckShop::start();
 }
 
 static void stopModules() {
@@ -1770,18 +1998,33 @@ static void run() {
     bool running = settings::master.load(), removing = false;
     if (running)
         startModules();
-    logLine("Enhanced Trucks 0.9.67 ready. Ramp warning uses the VISE root.");
+    logLine("Enhanced Trucks 0.9.68-cargo.6.1 ready.");
     logLine("DeckWidth debug 12 ready. Large carrier 2.75 / 3.80 m.");
+    logLine("Enhanced Trucks: deck LOD recovery, scoop correction and Dock unhook v1.");
+    logLine("Enhanced Trucks: split Dock tiles and NPC front axle guide ready.");
+    workshopPreviewFree = !running;
     workshopOnline = true;
-    logLine("Enhanced Trucks: SprayGate workshop bridge v1 ready.");
+    logLine("Enhanced Trucks: SprayGate workshop bridge v1 ready. External catalogue.");
     uint64_t last = GetTickCount64();
+    uint64_t retryDraw = last + 1000;
+    unsigned retries = 0;
     for (;;) {
         scriptWait(running ? 0 : 120);
         uint64_t now = GetTickCount64();
         float dt = fminf(0.12f, (now - last) * 0.001f);
         last = now;
         uiText::refresh(now);
+        if (settings::volumeDirty.exchange(false)) {
+            wchar_t file[MAX_PATH]{};
+            const int percent = settings::warningVolume.load();
+            const bool saved = settings::path(file) && settings::writeVolume(file, percent);
+            char line[112];
+            snprintf(line, sizeof line, "Enhanced Trucks warning: volume=%d%%, %s.", percent,
+                     saved ? "saved" : "could not save MuleRamp.ini");
+            logLine(line);
+        }
         if (settings::dirty.exchange(false)) {
+            logLine(settings::externalSteel ? "External steel: on." : "External steel: off.");
             if (!settings::save())
                 logLine("Enhanced Trucks: could not save module settings.");
             if (settings::showVT)
@@ -1794,17 +2037,26 @@ static void run() {
         }
         if (removing) {
             removing = !removeHooks();
-            if (!removing)
+            if (!removing) {
+                workshopPreviewFree = true;
                 logLine("Enhanced Trucks: modules off, all hooks removed.");
+            }
         }
         if (!running && settings::master && !removing) {
+            workshopPreviewFree = false;
             startModules();
+            retries = 0;
+            retryDraw = now + 1000;
             running = true;
             checkIn = 0;
             logLine("Enhanced Trucks: modules enabled.");
         }
+        // A standalone SprayGate preview releases its hooks after the live probe.
+        if (running && !deckDraw::enabled && retries < 4 && now >= retryDraw) {
+            retryDraw = now + (1000ull << ++retries);
+            deckDraw::install();
+        }
         deckWidth::tick(running, now);
-        if (running) deckShop::tick(now,deckWidth::driver);
         debugMenu::tick();
         steelSpawn::drain();
         if (!running) {
@@ -1814,7 +2066,6 @@ static void run() {
         }
         cargoTracker::tick();
         cargoTracker::report();
-        deckWarning::report();
         checkIn -= dt;
         if (checkIn <= 0) {
             checkIn = nearby != Station::Outside ? .08f : .20f;
@@ -1823,9 +2074,6 @@ static void run() {
         hoodMotion.tick(dt);
         leverMotion.tick(dt);
         cabDock::process();
-        bool nearbyRampMoving = false;
-        V playerPosition{};
-        bool havePlayerPosition = false;
         for (auto it = vehicleStates.begin(); it != vehicleStates.end();) {
             auto &state = *it;
             if (!same(state.entity, state.key)) {
@@ -1837,40 +2085,32 @@ static void run() {
                 state.deck.tick(state.cargo, dt);
             else if (state.steel.mode != Idle || state.cargo.car.valid())
                 frame(state.steel, state.cargo, dt, None);
-            state.syncSteelWarning();
-            if (!nearbyRampMoving && deckWarning::localBeep::available.load() &&
-                (state.deck.busy() || deckWarning::steelInMotion(state.steel.mode))) {
-                if (!havePlayerPosition) {
-                    playerPosition = point(PLAYER::PLAYER_PED_ID());
-                    havePlayerPosition = true;
-                }
-                const auto truckPosition = point(state.entity);
-                const float dx = playerPosition.x - truckPosition.x, dy = playerPosition.y - truckPosition.y;
-                const float dz = playerPosition.z - truckPosition.z;
-                nearbyRampMoving = dx*dx + dy*dy + dz*dz < 18.f*18.f;
-            }
             state.objectCargo.monitor(state.entity, dt);
             ++it;
         }
+        const bool visible = gameInView();
+        const Entity driver = visible ? driven() : Entity{};
+        offerSwitch::resume();
+        npcRelease::tick(dt, driver, visible);
         leverPrompt(dt);
         basket::station.tick(dt, now);
         basket::partnerStation.tick(now);
         Command cmd = command.exchange(None);
         if (cmd != None)
             steelCommand(0.f, cmd);
-        const bool visible = gameInView();
-        deckWarning::localBeep::tick(visible && nearbyRampMoving);
-        const Entity driver = visible ? driven() : Entity{};
+        const int volume = settings::warningVolume.load();
+        for (auto &state : vehicleStates)
+            state.syncWarning(visible && volume > 0);
         basket::cabUpper.tick(driver,dt);
         trackUnhook.update(driver, dt);
         forkliftCargo::handling.tick(driver, dt);
+        reelCargo::control.tick(dt,visible && nearby==Station::Outside && !entryGuard.captured);
         transport::mission::tick(dt);
     }
 }
 static void cleanup() {
-    deckShop::stop();
+    npcRelease::stop();
     deckWidth::clear();
-    deckWarning::localBeep::unload();
     basket::cabUpper.clear();
     basket::station.reset();
     basket::partnerStation.release();
@@ -1880,6 +2120,7 @@ static void cleanup() {
     prompt.hide();
     trackUnhook.clear();
     forkliftCargo::handling.reset();
+    reelCargo::control.reset();
     deckGuard.release();
     for (auto &state : vehicleStates) {
         eraseVehicle(state);
@@ -1910,13 +2151,14 @@ extern "C" __declspec(dllexport) int gbw_benson_workshop_v1(uint64_t a, uint64_t
 }
 VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info) {
     mule::settings::load();
-    return game::start(host, info, "Enhanced Trucks", "0.9.67", {game::script<mule::run>}, mule::keyboard);
+    return game::start(host, info, "Enhanced Trucks", "0.9.68-cargo.6.1", {game::script<mule::run>}, mule::keyboard);
 }
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1 *) {
+    mule::offerSwitch::retire();
     mule::deckWidth::retire();
     mule::workshopOnline = false;
+    transport::mission::shutdownPhone();
     mule::debugMenu::detach();
-    mule::deckShop::stop();
     game::host = nullptr; // VISE no longer permits native calls.
     mule::cleanup();
 }
